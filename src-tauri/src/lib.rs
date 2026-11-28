@@ -446,7 +446,20 @@ pub fn copy_file_atomic<R: Runtime>(
     meta: &fs::Metadata,
 ) -> Result<(), String> {
     let dir = dst.parent().ok_or_else(|| format!("{}: нет родительского каталога", dst.display()))?;
-    let tmp = dir.join(format!(".kladovka-{}-{}.part", ctx.op_id, ctx.created.len()));
+    // Имя `.part` должно быть уникальным в системе, а не только внутри операции:
+    // два процесса Кладовки (или параллельные тесты) с одинаковым op_id иначе
+    // писали бы в один и тот же временный файл и затирали друг друга.
+    let uniq = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = dir.join(format!(
+        ".kladovka-{}-{}-{}-{}.part",
+        ctx.op_id,
+        std::process::id(),
+        uniq,
+        ctx.created.len()
+    ));
     let mut r = File::open(src).map_err(|e| format!("{}: {}", src.display(), e))?;
     let mut w = File::create(&tmp).map_err(|e| format!("{}: {}", tmp.display(), e))?;
     let mut buf = vec![0u8; 256 * 1024];
