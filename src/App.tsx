@@ -481,6 +481,9 @@ export default function App() {
               onOpenAdvancedSearch={() => setSearchOpen(true)}
               onSort={(k) => api.setSort(pid, k)}
               onClickEntry={(e, ev, list) => api.clickEntry(pid, e, ev, list)}
+              onDragSelect={(anchor, path, additive, list) =>
+                api.selectRange(pid, anchor, path, additive, list)
+              }
               onOpenEntry={(e) => {
                 api.setActivePanelId(pid);
                 openEntry(e);

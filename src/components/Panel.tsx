@@ -48,6 +48,7 @@ type Props = {
   onOpenAdvancedSearch: () => void;
   onSort: (k: TabState["sortKey"]) => void;
   onClickEntry: (e: Entry, ev: React.MouseEvent, list: Entry[]) => void;
+  onDragSelect: (anchor: string | null, path: string, additive: boolean, list: Entry[]) => void;
   onOpenEntry: (e: Entry) => void;
   onContextEntry: (e: Entry, ev: React.MouseEvent) => void;
   onContextEmpty: (ev: React.MouseEvent) => void;
@@ -101,6 +102,7 @@ export function Panel({
   onOpenAdvancedSearch,
   onSort,
   onClickEntry,
+  onDragSelect,
   onOpenEntry,
   onContextEntry,
   onContextEmpty,
@@ -215,6 +217,7 @@ export function Panel({
         viewMode={viewMode}
         onSort={onSort}
         onClickEntry={(e, ev) => onClickEntry(e, ev, visible)}
+        onDragSelect={(anchor, path, additive) => onDragSelect(anchor, path, additive, visible)}
         onOpenEntry={onOpenEntry}
         onContextEntry={onContextEntry}
         onContextEmpty={onContextEmpty}

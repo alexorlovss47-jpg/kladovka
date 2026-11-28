@@ -1,6 +1,6 @@
 /** Список файлов: шапка с сортировкой и строки (list / compact / grid). */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Dict } from "../i18n";
 import { fmtDate, fmtSizeWith, iconFor } from "../format";
 import type { Entry, SortDir, SortKey, ViewMode } from "../types";
@@ -18,6 +18,8 @@ type Props = {
   viewMode: ViewMode;
   onSort: (k: SortKey) => void;
   onClickEntry: (e: Entry, ev: React.MouseEvent) => void;
+  /** Прямоугольник мышью: выделить всё между якорем и последним задетым рядом. */
+  onDragSelect: (anchor: string | null, path: string, additive: boolean) => void;
   onOpenEntry: (e: Entry) => void;
   onContextEntry: (e: Entry, ev: React.MouseEvent) => void;
   onContextEmpty: (ev: React.MouseEvent) => void;
@@ -41,6 +43,7 @@ export function FileList({
   viewMode,
   onSort,
   onClickEntry,
+  onDragSelect,
   onOpenEntry,
   onContextEntry,
   onContextEmpty,
@@ -59,6 +62,44 @@ export function FileList({
   useEffect(() => {
     renameDone.current = false;
   }, [renaming]);
+
+  // Протяжка мышью: от нажатия до отпускания выделяется диапазон,
+  // как резиновая рамка в Finder. Кнопка зажата — рисуем рамку.
+  const dragRef = useRef<{ startX: number; startY: number; anchor: string | null; additive: boolean } | null>(
+    null,
+  );
+  const [band, setBand] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const lastHit = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!band) return;
+    const onMove = (ev: MouseEvent) => {
+      setBand((b) => (b ? { ...b, x2: ev.clientX, y2: ev.clientY } : b));
+      // Кто под курсором: подсвечиваем и запоминаем последний задетый ряд.
+      const el = document.elementFromPoint(ev.clientX, ev.clientY);
+      const row = el?.closest?.(".row") as HTMLElement | null;
+      const path = row?.dataset.path ?? null;
+      if (path && path !== lastHit.current && dragRef.current) {
+        // Первый задетый ряд становится якорем: диапазон считается от него,
+        // а не от выделения, оставшегося с прошлого раза.
+        if (dragRef.current.anchor === null) dragRef.current.anchor = path;
+        lastHit.current = path;
+        onDragSelect(dragRef.current.anchor, path, dragRef.current.additive);
+      }
+    };
+    const onUp = () => {
+      dragRef.current = null;
+      lastHit.current = null;
+      setBand(null);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [band, onDragSelect]);
+
   const finishRename = (path: string, save: boolean) => {
     if (renameDone.current) return;
     renameDone.current = true;
@@ -123,10 +164,47 @@ export function FileList({
         className={"list" + (isGrid ? " grid" : "") + (isCompact ? " compact" : "")}
         ref={listRef}
         onClick={onEmptyClick}
+        onMouseDown={(ev) => {
+          // Протяжка начинается только с пустого места (по строке — обычный клик)
+          // и только левой кнопкой.
+          if (ev.button !== 0 || ev.target !== ev.currentTarget) return;
+          dragRef.current = {
+            startX: ev.clientX,
+            startY: ev.clientY,
+            anchor: null,
+            additive: ev.metaKey || ev.ctrlKey || ev.shiftKey,
+          };
+          // Рамка появляется после небольшого сдвига, чтобы обычный клик не мигал.
+          const sx = ev.clientX;
+          const sy = ev.clientY;
+          const arm = (m: MouseEvent) => {
+            if (Math.abs(m.clientX - sx) > 3 || Math.abs(m.clientY - sy) > 3) {
+              setBand({ x1: sx, y1: sy, x2: m.clientX, y2: m.clientY });
+              window.removeEventListener("mousemove", arm);
+            }
+          };
+          window.addEventListener("mousemove", arm);
+          window.addEventListener(
+            "mouseup",
+            () => window.removeEventListener("mousemove", arm),
+            { once: true },
+          );
+        }}
         onContextMenu={(ev) => {
           if (ev.target === ev.currentTarget) onContextEmpty(ev);
         }}
       >
+        {band && (
+          <div
+            className="band"
+            style={{
+              left: Math.min(band.x1, band.x2),
+              top: Math.min(band.y1, band.y2),
+              width: Math.abs(band.x2 - band.x1),
+              height: Math.abs(band.y2 - band.y1),
+            }}
+          />
+        )}
         {loading && <div className="loading">{t.loading}</div>}
         {!loading && entries.length === 0 && !error && <div className="empty">{t.empty}</div>}
 
@@ -144,6 +222,7 @@ export function FileList({
               if (renaming === e.path) return;
               onClickEntry(e, ev);
             }}
+            data-path={e.path}
             onDoubleClick={() => onOpenEntry(e)}
             onContextMenu={(ev) => onContextEntry(e, ev)}
             title={e.name}

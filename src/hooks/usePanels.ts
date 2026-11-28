@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { compareEntries } from "../format";
+import { rangePaths } from "../selection";
 import type { DirListing, Entry, PanelState, SortDir, SortKey, TabState } from "../types";
 
 /** Кэш сортировки: один и тот же список не сортируется на каждой перерисовке. */
@@ -345,6 +346,25 @@ export function usePanels(showHidden: boolean, home: string | null) {
     [withActiveTab],
   );
 
+  /**
+   * Выделение прямоугольником мыши: от якоря до последнего задетого ряда.
+   * `additive` (Cmd/Shift при старте) сохраняет то, что было выделено раньше.
+   */
+  const selectRange = useCallback(
+    (panelId: string, anchor: string | null, path: string, additive: boolean, list: Entry[]) => {
+      withActiveTab(panelId, (t) => {
+        const paths = list.map((x) => x.path);
+        const from = anchor ?? t.anchor ?? path;
+        const span = rangePaths(paths, from, path);
+        if (span.length === 0) return t;
+        const next = new Set(additive ? t.selection : []);
+        for (const p of span) next.add(p);
+        return { ...t, selection: next, anchor: from };
+      });
+    },
+    [withActiveTab],
+  );
+
   const clearSelection = useCallback(
     (panelId: string) => {
       withActiveTab(panelId, (t) => ({ ...t, selection: new Set<string>(), anchor: null }));
@@ -413,6 +433,7 @@ export function usePanels(showHidden: boolean, home: string | null) {
     search,
     clickEntry,
     setSelection,
+    selectRange,
     clearSelection,
     setSort,
     setQuery,

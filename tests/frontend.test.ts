@@ -11,6 +11,7 @@ import { eventToCombo, prettyCombo, conflictOf, DEFAULT_KEYS } from "../src/hook
 import { compareEntries, buildCrumbs, baseName, iconFor } from "../src/format.ts";
 import { fmtSizeWith } from "../src/format.ts";
 import { applyQuickFilter, isFilterActive, DEFAULT_QUICK } from "../src/hooks/useSearch.ts";
+import { rangePaths } from "../src/selection.ts";
 import { dict } from "../src/i18n.ts";
 import type { ActionName, Entry } from "../src/types.ts";
 
@@ -389,4 +390,23 @@ test("размеры форматируются для архива и папк�
   const fmt = fmtSizeWith(dict.ru);
   assert.ok(fmt(2 * 1024 * 1024).includes(dict.ru.mb));
   assert.ok(fmt(0).includes(dict.ru.b));
+});
+
+test("диапазон выделения: от якоря до цели включительно", () => {
+  const paths = ["a", "b", "c", "d", "e"];
+  assert.deepEqual(rangePaths(paths, "b", "d"), ["b", "c", "d"]);
+  // Обратный порядок (тянем вверх) даёт тот же диапазон.
+  assert.deepEqual(rangePaths(paths, "d", "b"), ["b", "c", "d"]);
+  // Один и тот же путь — один элемент, а не пусто.
+  assert.deepEqual(rangePaths(paths, "c", "c"), ["c"]);
+  // Конца нет в списке — выделять нечего.
+  assert.deepEqual(rangePaths(paths, "zzz", "c"), []);
+  assert.deepEqual(rangePaths(paths, "c", "zzz"), []);
+  // Края списка.
+  assert.deepEqual(rangePaths(paths, "a", "e"), paths);
+});
+
+test("диапазон работает на путях, а не на именах", () => {
+  const paths = ["/x/2", "/x/10", "/x/1"];
+  assert.deepEqual(rangePaths(paths, "/x/2", "/x/1"), ["/x/2", "/x/10", "/x/1"]);
 });

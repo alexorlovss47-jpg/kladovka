@@ -313,6 +313,17 @@ body,
   font-size: 13px;
 }
 
+/* Резиновая рамка выделения, как в Finder. */
+.band {
+  position: fixed;
+  z-index: 50;
+  pointer-events: none;
+  border: 1px solid var(--accent);
+  background: var(--accent-dim);
+  opacity: 0.35;
+  border-radius: 3px;
+}
+
 .row:hover {
   background: var(--bg-2);
 }
