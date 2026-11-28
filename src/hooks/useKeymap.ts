@@ -6,7 +6,7 @@
  * (модификаторы: cmd, shift, alt, ctrl; клавиша — KEY-значения из KeyboardEvent).
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import type { ActionName } from "../types";
 
 const KEY = "kladovka-keys";
@@ -147,20 +147,4 @@ export function conflictOf(keys: KeyMap, action: ActionName, combo: string): Act
     if (name !== action && binding === combo) return name;
   }
   return null;
-}
-
-/** Подписка на нажатия с уже вычисленной комбинацией. */
-export function useKeyboard(handler: (combo: string, ev: KeyboardEvent) => void, deps: unknown[]) {
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      const tag = (ev.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
-      const combo = eventToCombo(ev);
-      if (!combo) return;
-      handler(combo, ev);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
 }

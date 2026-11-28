@@ -393,5 +393,3 @@ export function usePanels(showHidden: boolean, home: string | null) {
     slice,
   };
 }
-
-export type PanelsApi = ReturnType<typeof usePanels>;

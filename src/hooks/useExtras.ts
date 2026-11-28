@@ -4,7 +4,6 @@ import { useCallback, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ArchiveResult,
-  DiffEntry,
   DirDiff,
   FolderSize,
   RenamePlan,
@@ -112,18 +111,4 @@ export function useExtras() {
     copyPath,
     clear,
   };
-}
-
-/** Счётчики различий для компактного отображения. */
-/** Счётчики различий для компактного отображения. */
-export function diffCounts(entries: DiffEntry[]) {
-  return entries.reduce(
-    (acc, e) => {
-      if (e.kind === "OnlyLeft") acc.left++;
-      else if (e.kind === "OnlyRight") acc.right++;
-      else if (e.kind === "Different") acc.changed++;
-      return acc;
-    },
-    { left: 0, right: 0, changed: 0 },
-  );
 }

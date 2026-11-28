@@ -8,7 +8,7 @@
  *    фильтрами и лимитом.
  */
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { DuplicateGroup, Entry, QuickFilter, SearchFilter, SearchResult } from "../types";
 
@@ -147,9 +147,4 @@ export function useAdvancedSearch() {
     runLargest,
     clear,
   };
-}
-
-/** Мемоизированный быстрый фильтр. */
-export function useQuickFiltered(entries: Entry[], filter: QuickFilter) {
-  return useMemo(() => applyQuickFilter(entries, filter), [entries, filter]);
 }
