@@ -1,6 +1,6 @@
 /** Настройка горячих клавиш: список действий с переназначением. */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Dict } from "../i18n";
 import {
   conflictOf,
@@ -51,7 +51,12 @@ const LABEL: Record<ActionName, keyof Dict> = {
 export function KeymapModal({ t, keys, onSet, onReset, onResetAll, onClose }: Props) {
   const [listening, setListening] = useState<ActionName | null>(null);
 
+  // Снять перехват клавиш, если окно закрыли во время ожидания.
+  const stopRef = useRef<() => void>(() => {});
+  useEffect(() => () => stopRef.current(), []);
+
   const startListen = (action: ActionName) => {
+    stopRef.current();
     setListening(action);
     const handler = (ev: KeyboardEvent) => {
       ev.preventDefault();
@@ -74,6 +79,7 @@ export function KeymapModal({ t, keys, onSet, onReset, onResetAll, onClose }: Pr
       onSet(action, combo);
     };
     window.addEventListener("keydown", handler, true);
+    stopRef.current = () => window.removeEventListener("keydown", handler, true);
   };
 
   return (

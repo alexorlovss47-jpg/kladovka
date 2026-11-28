@@ -15,6 +15,20 @@ import { invoke } from "@tauri-apps/api/core";
 import { compareEntries } from "../format";
 import type { DirListing, Entry, PanelState, SortDir, SortKey, TabState } from "../types";
 
+/** Кэш сортировки: один и тот же список не сортируется на каждой перерисовке. */
+const sortCache = new WeakMap<Entry[], { key: string; sorted: Entry[] }>();
+
+function sortedEntries(src: Entry[], key: SortKey, dir: SortDir): Entry[] {
+  const id = `${key}:${dir}`;
+  const hit = sortCache.get(src);
+  if (hit?.key === id) return hit.sorted;
+  const sorted = [...src].sort(compareEntries(key, dir));
+  sortCache.set(src, { key: id, sorted });
+  return sorted;
+}
+
+const NO_ENTRIES: Entry[] = [];
+
 let seq = 0;
 const uid = () => `t${Date.now().toString(36)}-${(seq++).toString(36)}`;
 
@@ -45,6 +59,9 @@ export function usePanels(showHidden: boolean, home: string | null) {
 
   const homeRef = useRef<string | null>(home);
   const loadedRef = useRef(new Set<string>());
+  // Номер последнего запроса по вкладке: опоздавшие ответы отбрасываются.
+  const loadSeq = useRef(new Map<string, number>());
+  const searchSeq = useRef(new Map<string, number>());
 
   useEffect(() => {
     homeRef.current = home;
@@ -61,10 +78,16 @@ export function usePanels(showHidden: boolean, home: string | null) {
   // ---------- загрузка ----------
   const load = useCallback(
     async (panelId: string, tabId: string, path: string, pushHistory = true) => {
+      const request = (loadSeq.current.get(tabId) ?? 0) + 1;
+      loadSeq.current.set(tabId, request);
       patchTab(panelId, tabId, (t) => ({ ...t, loading: true, error: null }));
       try {
         const res = await invoke<DirListing>("list_dir", { path, showHidden });
+        if (loadSeq.current.get(tabId) !== request) return null;
         patchTab(panelId, tabId, (t) => {
+          // Обновление той же папки сохраняет выделение.
+          const same = t.listing?.path === res.path;
+          const present = new Set(res.entries.map((e) => e.path));
           const last = t.history[t.history.length - 1];
           const push = pushHistory && last !== res.path;
           const history = push ? [...t.history, res.path] : t.history;
@@ -75,14 +98,15 @@ export function usePanels(showHidden: boolean, home: string | null) {
             loading: false,
             searchResults: null,
             query: "",
-            selection: new Set<string>(),
-            anchor: null,
+            selection: new Set<string>(same ? [...t.selection].filter((p) => present.has(p)) : []),
+            anchor: same && t.anchor && present.has(t.anchor) ? t.anchor : null,
             history,
             histIdx: push ? history.length - 1 : Math.max(0, t.histIdx),
           };
         });
         return res;
       } catch (e) {
+        if (loadSeq.current.get(tabId) !== request) return null;
         patchTab(panelId, tabId, (t) => ({ ...t, loading: false, error: String(e) }));
         return null;
       }
@@ -259,6 +283,9 @@ export function usePanels(showHidden: boolean, home: string | null) {
       const p = panels.find((x) => x.id === panelId);
       const t = p?.tabs.find((x) => x.id === p.activeTabId);
       if (!p || !t?.listing) return;
+      const root = t.listing.path;
+      const request = (searchSeq.current.get(t.id) ?? 0) + 1;
+      searchSeq.current.set(t.id, request);
       if (!q.trim()) {
         patchTab(p.id, t.id, (old) => ({ ...old, searchResults: null }));
         return;
@@ -269,7 +296,10 @@ export function usePanels(showHidden: boolean, home: string | null) {
           query: q,
           limit: 300,
         });
-        patchTab(p.id, t.id, (old) => ({ ...old, searchResults: res }));
+        if (searchSeq.current.get(t.id) !== request) return;
+        patchTab(p.id, t.id, (old) =>
+          old.listing?.path === root ? { ...old, searchResults: res } : old,
+        );
       } catch (e) {
         patchTab(p.id, t.id, (old) => ({ ...old, error: String(e) }));
       }
@@ -352,10 +382,8 @@ export function usePanels(showHidden: boolean, home: string | null) {
     (panelId: string) => {
       const panel = panels.find((p) => p.id === panelId) ?? null;
       const tab = panel?.tabs.find((t) => t.id === panel.activeTabId) ?? null;
-      const src = tab?.searchResults ?? tab?.listing?.entries ?? [];
-      const entries = [...src].sort(
-        compareEntries(tab?.sortKey ?? "name", tab?.sortDir ?? 1),
-      );
+      const src = tab?.searchResults ?? tab?.listing?.entries ?? NO_ENTRIES;
+      const entries = sortedEntries(src, tab?.sortKey ?? "name", tab?.sortDir ?? 1);
       return { panel, tab, entries };
     },
     [panels],

@@ -30,16 +30,27 @@ export const fmtSizeWith = (t: Dict) => (n: number | null): string => {
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
 };
 
-const DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
-  day: "2-digit",
-  month: "2-digit",
-  year: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-});
+const dateFormat = (locale: string) =>
+  new Intl.DateTimeFormat(locale, {
+    day: "2-digit",
+    month: "2-digit",
+    year: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 
-/** Unix-секунды → «дд.мм.гг чч:мм». */
-export const fmtDate = (ts: number | null): string => (ts ? DATE_FMT.format(new Date(ts * 1000)) : "");
+let dateFmt = dateFormat("ru-RU");
+let dateLang = "ru";
+
+/** Формат дат следует за языком интерфейса. */
+export const setDateLocale = (lang: string): void => {
+  if (lang === dateLang) return;
+  dateLang = lang;
+  dateFmt = dateFormat(lang === "ru" ? "ru-RU" : "en-US");
+};
+
+/** Unix-секунды → дата и время в формате текущего языка. */
+export const fmtDate = (ts: number | null): string => (ts ? dateFmt.format(new Date(ts * 1000)) : "");
 
 const IMAGE_EXT = ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "svg", "tiff"];
 const VIDEO_EXT = ["mp4", "mkv", "mov", "avi", "webm", "m4v"];

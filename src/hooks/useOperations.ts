@@ -1,12 +1,12 @@
 /** Очередь файловых операций: подписка на прогресс, управление. */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { playSound, type SoundSettings } from "../sounds";
 import type { OpInfo, OpProgress } from "../types";
 
-/** Период обновления списка операций (прогресс приходит событиями чаще). */
+/** Период опроса, пока есть незавершённые операции. */
 const POLL_MS = 700;
 
 type Deps = {
@@ -20,16 +20,26 @@ export function useOperations({ sounds, onFinished }: Deps) {
 
   const reload = useCallback(async () => {
     try {
-      setOps(await invoke<OpInfo[]>("list_ops"));
+      const next = await invoke<OpInfo[]>("list_ops");
+      // Без изменений состояние не трогаем: лишней перерисовки не будет.
+      setOps((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     } catch {
       /* состояние могло измениться между вызовами */
     }
   }, []);
 
+  // Свежие колбэки без переподписки: иначе событие могло потеряться.
+  const latest = useRef({ sounds, onFinished });
+  latest.current = { sounds, onFinished };
+  const known = useRef(new Set<number>());
+  known.current = new Set(ops.map((o) => o.id));
+
   // Прогресс: события дают мгновенную реакцию, поллинг — актуальный список.
   useEffect(() => {
     const un = listen<OpProgress>("op-progress", (ev) => {
       const p = ev.payload;
+      // О новой операции узнаём по первому же событию.
+      if (!known.current.has(p.op_id)) void reload();
       setOps((prev) =>
         prev.map((op) =>
           op.id === p.op_id
@@ -53,21 +63,30 @@ export function useOperations({ sounds, onFinished }: Deps) {
         ),
       );
       if (p.finished) {
-        playSound(p.error ? "error" : p.kind === "move" ? "move" : "copy", sounds);
-        if (!p.error) onFinished();
+        playSound(p.error ? "error" : p.kind === "move" ? "move" : "copy", latest.current.sounds);
+        // Список обновляем и после ошибки: часть файлов могла измениться.
+        latest.current.onFinished();
         void reload();
       }
     });
     return () => {
       un.then((f) => f());
     };
-  }, [sounds, onFinished, reload]);
+  }, [reload]);
+
+  const busy = ops.some(
+    (o) => o.status === "running" || o.status === "paused" || o.status === "queued",
+  );
 
   useEffect(() => {
     void reload();
+  }, [reload]);
+
+  useEffect(() => {
+    if (!busy) return;
     const timer = window.setInterval(() => void reload(), POLL_MS);
     return () => window.clearInterval(timer);
-  }, [reload]);
+  }, [busy, reload]);
 
   const control = useCallback(
     async (cmd: "pause_op" | "resume_op" | "cancel_op" | "remove_op", opId: number) => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { dict, resolveLang, type Lang, type Dict } from "./i18n";
@@ -9,7 +9,13 @@ import { useOperations } from "./hooks/useOperations";
 import { useFavorites, usePrefs } from "./hooks/useFavorites";
 import { useKeymap, prettyCombo, eventToCombo } from "./hooks/useKeymap";
 import { usePreview } from "./hooks/usePreview";
-import { useAdvancedSearch, DEFAULT_QUICK } from "./hooks/useSearch";
+import {
+  useAdvancedSearch,
+  applyQuickFilter,
+  isFilterActive,
+  DEFAULT_QUICK,
+} from "./hooks/useSearch";
+import { setDateLocale } from "./format";
 import { Sidebar } from "./components/Sidebar";
 import { Panel } from "./components/Panel";
 import { ShortcutsModal } from "./components/ShortcutsModal";
@@ -47,6 +53,7 @@ export default function App() {
   const [soundSettings, setSoundSettings] = useState<SoundSettings>(() => loadSoundSettings());
   const lang: Lang = resolveLang(langPref);
   const t: Dict = dict[lang];
+  setDateLocale(lang);
 
   const { prefs, update: updatePrefs } = usePrefs();
   const [home, setHome] = useState<string | null>(null);
@@ -100,13 +107,32 @@ export default function App() {
   const ops = useFileOperations({
     sounds: soundSettings,
     currentPath: activeTab?.listing?.path,
-    entries: activeEntries,
+    // Занятость имён проверяем по содержимому папки, а не по результатам поиска.
+    entries: activeTab?.listing?.entries ?? [],
     refresh: doRefreshAll,
     setError: (msg) => api.setError(activeId, msg),
     clearClipboard: () => setClipboard(null),
   });
 
   const operations = useOperations({ sounds: soundSettings, onFinished: doRefreshAll });
+
+  // То, что реально видно в списке: с учётом быстрого фильтра.
+  const visibleEntries = isFilterActive(quickFilter)
+    ? applyQuickFilter(activeEntries, quickFilter)
+    : activeEntries;
+
+  // Режим двух панелей: восстановить при запуске, затем запоминать.
+  const dualRestored = useRef(false);
+  useEffect(() => {
+    if (!home) return;
+    if (!dualRestored.current) {
+      dualRestored.current = true;
+      if (prefs.dualPane && !api.dualPane) api.toggleDualPane();
+      return;
+    }
+    if (prefs.dualPane !== api.dualPane) updatePrefs({ dualPane: api.dualPane });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [home, api.dualPane]);
 
   // ---------- окружение ----------
   useEffect(() => {
@@ -235,7 +261,8 @@ export default function App() {
       },
       rename: startRenameOf,
       trash: trashSelection,
-      selectAll: () => api.setSelection(activeId, new Set(activeEntries.map((e) => e.path))),
+      // Только видимое: скрытое фильтром нельзя случайно удалить.
+      selectAll: () => api.setSelection(activeId, new Set(visibleEntries.map((e) => e.path))),
       copy: () => {
         if (activeSelection.size) setClipboard({ mode: "copy", paths: [...activeSelection] });
       },
@@ -257,6 +284,7 @@ export default function App() {
       activeId,
       activeTab,
       activeEntries,
+      visibleEntries,
       activeSelection,
       clipboard,
       ops,
@@ -274,16 +302,48 @@ export default function App() {
     const onKey = (ev: KeyboardEvent) => {
       const el = ev.target as HTMLElement;
       const tag = el?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || el?.isContentEditable) return;
+      const typing = tag === "INPUT" || tag === "TEXTAREA" || el?.isContentEditable;
+
+      // Пока открыто окно, действия со списком файлов не выполняются.
+      const modalOpen =
+        showSettings ||
+        showShortcuts ||
+        showKeymap ||
+        searchOpen ||
+        extrasOpen ||
+        !!ops.conflict ||
+        !!ops.dialog;
+      if (modalOpen) {
+        const closesHelp =
+          showShortcuts && !typing && keymap.actionFor(eventToCombo(ev)) === "help";
+        if (ev.key === "Escape" || closesHelp) {
+          ev.preventDefault();
+          setShowSettings(false);
+          setShowShortcuts(false);
+          setShowKeymap(false);
+          setSearchOpen(false);
+          setExtrasOpen(false);
+          ops.setConflict(null);
+          ops.setDialog(null);
+        }
+        return;
+      }
+      if (typing) return;
+      // Пробел и Enter на кнопке должны нажимать кнопку.
+      if (tag === "BUTTON" && (ev.key === " " || ev.key === "Enter")) return;
 
       // Навигация стрелками не настраивается: она контекстна.
       if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
         ev.preventDefault();
-        if (!activeEntries.length) return;
-        const paths = activeEntries.map((e) => e.path);
+        if (!visibleEntries.length) return;
+        const paths = visibleEntries.map((e) => e.path);
         let idx = activeTab?.anchor ? paths.indexOf(activeTab.anchor) : -1;
         idx = ev.key === "ArrowDown" ? Math.min(idx + 1, paths.length - 1) : Math.max(idx - 1, 0);
         api.setSelection(activeId, new Set([paths[idx]]), paths[idx]);
+        // Список прокручивается вслед за выделением.
+        requestAnimationFrame(() =>
+          document.querySelector(".pane.active .row.selected")?.scrollIntoView({ block: "nearest" }),
+        );
         return;
       }
       if (ev.key === "Escape") {
@@ -311,7 +371,21 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [actions, api, activeId, activeEntries, activeTab, keymap, previewOpen]);
+  }, [
+    actions,
+    api,
+    activeId,
+    visibleEntries,
+    activeTab,
+    keymap,
+    previewOpen,
+    showSettings,
+    showShortcuts,
+    showKeymap,
+    searchOpen,
+    extrasOpen,
+    ops,
+  ]);
 
   // ---------- контекстное меню ----------
   const openMenuFor = useCallback(

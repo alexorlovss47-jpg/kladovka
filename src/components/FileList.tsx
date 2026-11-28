@@ -1,5 +1,6 @@
 /** Список файлов: шапка с сортировкой и строки (list / compact / grid). */
 
+import { useEffect, useRef } from "react";
 import type { Dict } from "../i18n";
 import { fmtDate, fmtSizeWith, iconFor } from "../format";
 import type { Entry, SortDir, SortKey, ViewMode } from "../types";
@@ -53,16 +54,30 @@ export function FileList({
   const arrow = (k: SortKey) =>
     sortKey === k ? <span className="th-arrow">{sortDir === 1 ? "▲" : "▼"}</span> : null;
 
+  // Enter и клик мимо сохраняют имя (как в Finder), Escape отменяет.
+  const renameDone = useRef(false);
+  useEffect(() => {
+    renameDone.current = false;
+  }, [renaming]);
+  const finishRename = (path: string, save: boolean) => {
+    if (renameDone.current) return;
+    renameDone.current = true;
+    if (save) onCommitRename(path, renameValue);
+    else onCancelRename();
+  };
+
   const renameInput = (e: Entry) => (
     <input
       className="rename-input"
       autoFocus
       value={renameValue}
       onChange={(ev) => onRenameValue(ev.target.value)}
-      onBlur={onCancelRename}
+      onBlur={() => finishRename(e.path, true)}
+      onClick={(ev) => ev.stopPropagation()}
+      onDoubleClick={(ev) => ev.stopPropagation()}
       onKeyDown={(ev) => {
-        if (ev.key === "Enter") onCommitRename(e.path, renameValue);
-        if (ev.key === "Escape") onCancelRename();
+        if (ev.key === "Enter") finishRename(e.path, true);
+        if (ev.key === "Escape") finishRename(e.path, false);
       }}
     />
   );

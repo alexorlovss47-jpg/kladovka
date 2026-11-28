@@ -83,10 +83,12 @@ export function useFileOperations(deps: Deps) {
 
   const rename = useCallback(
     async (path: string, name: string) => {
+      setRenaming(null);
+      // Пустое или неизменённое имя — просто выходим из режима.
+      if (!name.trim() || name === baseName(path)) return;
       try {
         await invoke("rename_path", { from: path, toName: name });
         playSound("rename", sounds);
-        setRenaming(null);
         refresh();
       } catch (e) {
         fail(e);

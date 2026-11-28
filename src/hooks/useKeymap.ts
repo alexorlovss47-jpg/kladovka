@@ -47,7 +47,10 @@ export function eventToCombo(ev: KeyboardEvent): string {
   if (ev.metaKey) parts.push("cmd");
   if (ev.ctrlKey) parts.push("ctrl");
   if (ev.altKey) parts.push("alt");
-  if (ev.shiftKey) parts.push("shift");
+  // У символов вроде «?» Shift уже учтён в самом символе.
+  const symbol = ev.key.length === 1 && ev.key !== " " && !/\p{L}/u.test(ev.key);
+  const plain = !ev.metaKey && !ev.ctrlKey && !ev.altKey;
+  if (ev.shiftKey && !(symbol && plain)) parts.push("shift");
   const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
   // Одиночные модификаторы не считаем комбинацией.
   if (["meta", "control", "alt", "shift"].includes(key.toLowerCase())) return "";
@@ -96,7 +99,13 @@ export function useKeymap() {
   const [keys, setKeys] = useState<KeyMap>(() => {
     try {
       const raw = localStorage.getItem(KEY);
-      return raw ? { ...DEFAULT_KEYS, ...JSON.parse(raw) } : DEFAULT_KEYS;
+      if (!raw) return DEFAULT_KEYS;
+      const saved: KeyMap = { ...DEFAULT_KEYS, ...JSON.parse(raw) };
+      // Привязки вида «shift+?», сохранённые раньше, приводим к новому виду.
+      for (const a of Object.keys(saved) as ActionName[]) {
+        saved[a] = saved[a].replace(/^shift\+(?=[^\p{L} ]$)/u, "");
+      }
+      return saved;
     } catch {
       return DEFAULT_KEYS;
     }
