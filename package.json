@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "node --experimental-strip-types --test tests/frontend.test.ts",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "check": "./scripts/check.sh",
     "tauri": "tauri"
   },
   "dependencies": {

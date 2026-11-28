@@ -2,6 +2,11 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Mutex;
+
+/// `tauri::test::mock_app()` не потокобезопасен: при параллельном запуске тестов
+/// (~4 потока) около 10% прогонов падают на ровном месте. Сериализуем доступ.
+static TAURI_LOCK: Mutex<()> = Mutex::new(());
 
 use file_manager_lib::extras::{create_archive, extract_archive};
 use file_manager_lib::search::find_duplicates;
@@ -28,6 +33,7 @@ fn sandbox(tag: &str) -> PathBuf {
 }
 
 fn run(kind: &str, src: &[PathBuf], dst: &PathBuf, policy: ConflictPolicy) -> OpStatus {
+    let _guard = TAURI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let app = tauri::test::mock_app();
     let st = OpsState::new();
     let sources = src.iter().map(|p| p.to_string_lossy().into_owned()).collect();
