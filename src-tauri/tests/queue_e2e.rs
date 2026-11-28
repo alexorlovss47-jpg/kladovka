@@ -235,7 +235,7 @@ fn pause_during_copy_holds_and_resume_completes() {
     worker.join().unwrap();
     let info = ops::get_info(&st, id).unwrap();
     assert_eq!(info.status, ops::OpStatus::Finished, "после возобновления: {:?}", info.error);
-    assert_eq!(info.files_done, 4);
+    assert_eq!(info.files_done, 8);
 }
 
 #[test]

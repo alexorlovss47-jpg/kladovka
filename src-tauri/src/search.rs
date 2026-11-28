@@ -236,16 +236,12 @@ pub struct DuplicateGroup {
     pub entries: Vec<Entry>,
 }
 
-/// Найти дубликаты файлов по (размер, хэш первых 64 КБ, хэш хвоста).
+/// Найти файлы с одинаковым содержимым.
 ///
-/// Стратегия в три ступени, чтобы не читать большие файлы целиком:
-/// 1. Группируем по размеру — чтение не нужно.
-/// 2. В группах >1 файла сравниваем первые 64 КиБ (большинство дубликатов
-///    отличается уже в начале).
-/// 3. Кандидатов с одинаковым началом сверяем по последним 64 КиБ и длине.
-///
-/// Вероятность ложного срабатывания ничтожна (SHA не используем намеренно,
-/// чтобы не тянуть зависимость; сравнение по байтам даёт точный ответ).
+/// Три ступени, чтобы не читать лишнего:
+/// 1. Группируем по размеру (чтение не нужно).
+/// 2. В группах сравниваем первые 64 КиБ.
+/// 3. Кандидатов с одинаковым началом сравниваем целиком, байт в байт.
 pub fn find_duplicates(root: &Path, limit: usize) -> Vec<DuplicateGroup> {
     // 1. Группировка по размеру.
     let mut by_size: HashMap<u64, Vec<Entry>> = HashMap::new();
@@ -290,15 +286,18 @@ pub fn find_duplicates(root: &Path, limit: usize) -> Vec<DuplicateGroup> {
             if candidates.len() < 2 {
                 continue;
             }
-            // 3. Точная проверка: сверка начала и хвоста.
-            let mut exact: HashMap<(u64, Vec<u8>, Vec<u8>), Vec<Entry>> = HashMap::new();
+            // 3. Точная проверка: сравниваем содержимое целиком.
+            let mut clusters: Vec<Vec<Entry>> = Vec::new();
             for e in candidates {
-                let Some(head) = read_slice(&e.path, 0, 64 * 1024) else { continue };
-                let tail_start = size.saturating_sub(64 * 1024);
-                let Some(tail) = read_slice(&e.path, tail_start, 64 * 1024) else { continue };
-                exact.entry((size, head, tail)).or_default().push(e);
+                let found = clusters
+                    .iter_mut()
+                    .find(|c| same_content(&c[0].path, &e.path, size));
+                match found {
+                    Some(c) => c.push(e),
+                    None => clusters.push(vec![e]),
+                }
             }
-            for (_, mut dup) in exact {
+            for mut dup in clusters {
                 if dup.len() > 1 {
                     dup.sort_by(|a, b| a.path.cmp(&b.path));
                     groups.push(DuplicateGroup { size, entries: dup });
@@ -310,6 +309,20 @@ pub fn find_duplicates(root: &Path, limit: usize) -> Vec<DuplicateGroup> {
         }
     }
     groups
+}
+
+/// Совпадают ли два файла байт в байт. Нечитаемый файл дубликатом не считаем.
+fn same_content(a: &str, b: &str, size: u64) -> bool {
+    const BLOCK: u64 = 256 * 1024;
+    let mut offset = 0;
+    while offset < size {
+        let len = BLOCK.min(size - offset);
+        match (read_slice(a, offset, len), read_slice(b, offset, len)) {
+            (Some(x), Some(y)) if x.len() as u64 == len && x == y => offset += len,
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// Прочитать до `len` байт с отступа. `None` — файл недоступен.

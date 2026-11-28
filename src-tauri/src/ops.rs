@@ -145,10 +145,21 @@ pub fn try_start(state: &OpsState) -> Option<Job> {
     if *active >= MAX_CONCURRENT {
         return None;
     }
-    let id = state.queue.lock().unwrap().pop_front()?;
-    let infos = state.infos.lock().unwrap();
-    let info = infos.get(&id)?.clone();
+    let mut infos = state.infos.lock().unwrap();
+    let mut queue = state.queue.lock().unwrap();
+    // Первая задача, которая не стоит на паузе.
+    let pos = queue
+        .iter()
+        .position(|id| infos.get(id).is_some_and(|i| i.status != OpStatus::Paused))?;
+    let id = queue.remove(pos)?;
+    drop(queue);
+    let info = infos.get_mut(&id)?;
+    info.status = OpStatus::Running;
+    let info = info.clone();
+    // Сигнал создаём сразу, чтобы отмена не потерялась до старта воркера.
+    // Порядок блокировок: signals не берём, пока держим infos.
     drop(infos);
+    state.signals.lock().unwrap().insert(id, Arc::new(Mutex::new(Signal::Run)));
     *active += 1;
     let policy = policies().lock().unwrap().get(&id).copied().unwrap_or_default();
     Some(Job {
@@ -335,16 +346,29 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, state: &OpsState, job: Job) {
     let srcs: Vec<PathBuf> = job.sources.iter().map(|s| expand(s)).collect();
     let started = Instant::now();
 
-    let signal = Arc::new(Mutex::new(Signal::Run));
+    let signal = state
+        .signals
+        .lock()
+        .unwrap()
+        .entry(id)
+        .or_insert_with(|| Arc::new(Mutex::new(Signal::Run)))
+        .clone();
     let cancel = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(AtomicU64::new(0));
     let files_done = Arc::new(AtomicU64::new(0));
 
-    state.signals.lock().unwrap().insert(id, signal.clone());
-
     let result = (|| -> Result<(), String> {
         for src in &srcs {
             ensure_not_inside_source(src, &dest)?;
+            // «Заменить» папку своим же вложенным содержимым нельзя.
+            if let (Some(name), ConflictPolicy::Overwrite) = (src.file_name(), job.policy) {
+                let target = dest.join(name);
+                if let (Ok(s), Ok(t)) = (fs::canonicalize(src), fs::canonicalize(&target)) {
+                    if s != t && s.starts_with(&t) {
+                        return Err("нельзя заменить папку её собственным содержимым".to_string());
+                    }
+                }
+            }
         }
         let total: u64 = srcs.iter().map(|p| count_bytes(p)).sum();
         let files_total: u64 = srcs.iter().map(|p| count_files(p)).sum();
@@ -380,7 +404,10 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, state: &OpsState, job: Job) {
             done: 0,
             progress_hook: Some(&mut |done, current| {
                 loop {
-                    match *sig.lock().unwrap() {
+                    // Копируем значение: иначе мьютекс держится всё время сна
+                    // и «Продолжить»/«Отменить» ждут его очень долго.
+                    let current = *sig.lock().unwrap();
+                    match current {
                         Signal::Run => {
                             if paused {
                                 paused = false;
@@ -417,6 +444,7 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, state: &OpsState, job: Job) {
         };
 
         let mut final_err = None;
+        let mut copied = Vec::new();
         for src in &srcs {
             let Some(name) = src.file_name() else {
                 final_err = Some("неверный путь".to_string());
@@ -426,15 +454,27 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, state: &OpsState, job: Job) {
                 Resolved::Use(t) => t,
                 Resolved::Skip => continue,
             };
+            if crate::same_file(src, &target) {
+                continue;
+            }
             if let Err(e) = crate::copy_tree(src, &target, &mut ctx) {
                 final_err = Some(e);
                 break;
             }
+            copied.push(src);
             // files_done считает хук по смене имени файла; здесь инкремент
             // не нужен — иначе каждый файл считался бы дважды.
         }
         if final_err.is_some() {
             ctx.rollback();
+        }
+        if final_err.is_none() && kind == "move" {
+            // Исходники удаляем только после того, как всё скопировано.
+            for src in copied {
+                let meta = fs::symlink_metadata(src).map_err(|e| e.to_string())?;
+                let removed = if meta.is_dir() { fs::remove_dir_all(src) } else { fs::remove_file(src) };
+                removed.map_err(|e| format!("{}: {}", src.display(), e))?;
+            }
         }
         match final_err {
             Some(e) => Err(e),

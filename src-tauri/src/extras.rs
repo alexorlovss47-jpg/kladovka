@@ -36,12 +36,22 @@ pub fn create_archive(
     let common = common_ancestor(sources);
     let mut files = 0usize;
 
-    let file = fs::File::create(destination).map_err(|e| e.to_string())?;
+    // create_new: существующий файл не перезаписываем.
+    let file = fs::File::create_new(destination).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            "файл с таким именем уже есть".to_string()
+        } else {
+            e.to_string()
+        }
+    })?;
     let mut zip = zip::ZipWriter::new(file);
     let opts = zip::write::FileOptions::<()>::default()
         .compression_method(zip::CompressionMethod::Deflated)
+        .large_file(true)
         .unix_permissions(0o644);
 
+    // Любая ошибка ниже удаляет недописанный архив.
+    let written = (|| -> Result<(), String> {
     for src in sources {
         let meta = fs::symlink_metadata(src).map_err(|e| e.to_string())?;
         if meta.is_dir() {
@@ -50,7 +60,8 @@ pub fn create_archive(
             let name = format!("{}/", rel.to_string_lossy().trim_end_matches('/'));
             zip.add_directory(name, opts).map_err(|e| e.to_string())?;
             visit_tree(src, &common, &mut |p, rel| {
-                zip.start_file(rel.to_string_lossy(), opts).map_err(|e| e.to_string())?;
+                zip.start_file(rel.to_string_lossy(), with_mode(opts, p))
+                    .map_err(|e| e.to_string())?;
                 let mut f = fs::File::open(p).map_err(|e| e.to_string())?;
                 std::io::copy(&mut f, &mut zip).map_err(|e| e.to_string())?;
                 files += 1;
@@ -59,7 +70,8 @@ pub fn create_archive(
             .map_err(|e| e.to_string())?;
         } else {
             let rel = relative_name(src, &common);
-            zip.start_file(rel.to_string_lossy(), opts).map_err(|e| e.to_string())?;
+            zip.start_file(rel.to_string_lossy(), with_mode(opts, src))
+                .map_err(|e| e.to_string())?;
             if let Some(pass) = password {
                 // zip-крейт шифрование не поддерживает — сохраняем как есть,
                 // но помечаем в комментарии, чтобы не создать ложного чувства
@@ -73,12 +85,30 @@ pub fn create_archive(
     }
 
     zip.finish().map_err(|e| e.to_string())?;
+    Ok(())
+    })();
+    if let Err(e) = written {
+        let _ = fs::remove_file(destination);
+        return Err(e);
+    }
     let bytes = fs::metadata(destination).map(|m| m.len()).unwrap_or(0);
     Ok(ArchiveResult {
         path: destination.to_string_lossy().into_owned(),
         files,
         bytes,
     })
+}
+
+/// Сохранить права файла (в том числе «исполняемый») внутри архива.
+fn with_mode(
+    opts: zip::write::FileOptions<'static, ()>,
+    path: &Path,
+) -> zip::write::FileOptions<'static, ()> {
+    use std::os::unix::fs::PermissionsExt;
+    match fs::metadata(path) {
+        Ok(m) => opts.unix_permissions(m.permissions().mode() & 0o777),
+        Err(_) => opts,
+    }
 }
 
 /// Общий предок всех путей — не поднимаемся выше него в именах архива.
@@ -178,7 +208,21 @@ pub fn safe_extract_path(dest: &Path, entry_name: &str) -> Option<PathBuf> {
     Some(out)
 }
 
+/// Максимальный размер одной записи: защита от zip-бомб.
+const MAX_ENTRY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Есть ли на пути от `dest` к `target` символическая ссылка.
+fn crosses_symlink(dest: &Path, target: &Path) -> bool {
+    target
+        .ancestors()
+        .take_while(|p| *p != dest)
+        .any(|p| fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()))
+}
+
 /// Распаковать ZIP в каталог.
+///
+/// Существующие файлы не перезаписываются: при совпадении имени распаковка
+/// отменяется до записи. При ошибке на середине созданные файлы удаляются.
 pub fn extract_archive(archive: &Path, dest: &Path) -> Result<usize, String> {
     if !archive.exists() {
         return Err("Архив не найден".into());
@@ -186,28 +230,61 @@ pub fn extract_archive(archive: &Path, dest: &Path) -> Result<usize, String> {
     fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipArchive::new(fs::File::open(archive).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    let mut extracted = 0usize;
 
+    // 1. Проверяем все записи до того, как что-либо писать.
     for i in 0..zip.len() {
         let entry = zip.by_index(i).map_err(|e| e.to_string())?;
         let name = entry.name().to_string();
         let target = safe_extract_path(dest, &name)
+            .filter(|t| !crosses_symlink(dest, t))
             .ok_or_else(|| format!("Небезопасный путь в архиве: {name}"))?;
-
-        if name.ends_with('/') {
-            fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-            continue;
+        if entry.size() > MAX_ENTRY_BYTES {
+            return Err(format!("Слишком большой файл в архиве: {name}"));
         }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        if !name.ends_with('/') && fs::symlink_metadata(&target).is_ok() {
+            return Err(format!("файл с таким именем уже есть: {name}"));
         }
-        let mut out = fs::File::create(&target).map_err(|e| e.to_string())?;
-        // Ограничение распаковки: 2 ГБ на запись. Защита от zip-бомб.
-        let mut limited = entry.take(2 * 1024 * 1024 * 1024);
-        std::io::copy(&mut limited, &mut out).map_err(|e| e.to_string())?;
-        extracted += 1;
     }
-    Ok(extracted)
+
+    // 2. Распаковываем.
+    let mut created: Vec<PathBuf> = Vec::new();
+    let result = (|| -> Result<usize, String> {
+        let mut extracted = 0usize;
+        for i in 0..zip.len() {
+            let entry = zip.by_index(i).map_err(|e| e.to_string())?;
+            let name = entry.name().to_string();
+            let mode = entry.unix_mode();
+            let target = safe_extract_path(dest, &name)
+                .ok_or_else(|| format!("Небезопасный путь в архиве: {name}"))?;
+            if name.ends_with('/') {
+                fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+                continue;
+            }
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let mut out = fs::File::create_new(&target).map_err(|e| format!("{name}: {e}"))?;
+            created.push(target.clone());
+            // Заголовку о размере не доверяем: считаем реально записанное.
+            let mut limited = entry.take(MAX_ENTRY_BYTES + 1);
+            let n = std::io::copy(&mut limited, &mut out).map_err(|e| e.to_string())?;
+            if n > MAX_ENTRY_BYTES {
+                return Err(format!("Слишком большой файл в архиве: {name}"));
+            }
+            if let Some(mode) = mode {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = out.set_permissions(fs::Permissions::from_mode(mode & 0o777));
+            }
+            extracted += 1;
+        }
+        Ok(extracted)
+    })();
+    if result.is_err() {
+        for p in &created {
+            let _ = fs::remove_file(p);
+        }
+    }
+    result
 }
 
 /// Прочитать первые байты архива для проверки magic — иногда расширение врёт.
@@ -345,6 +422,10 @@ pub fn apply_rename_plan(plan: &[RenamePlan]) -> Result<usize, String> {
         let from = Path::new(&step.from);
         let to = Path::new(&step.to);
         if from == to {
+            continue;
+        }
+        // Переименование не должно переносить файл в другую папку.
+        if from.parent() != to.parent() {
             continue;
         }
         // Не трогаем существующий файл — create_new-like семантика.

@@ -457,11 +457,17 @@ pub fn copy_file_atomic<R: Runtime>(
             let _ = fs::remove_file(&tmp);
             return Err("отменено".into());
         }
-        let n = std::io::Read::read(&mut r, &mut buf).map_err(|e| e.to_string())?;
+        let n = std::io::Read::read(&mut r, &mut buf).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            e.to_string()
+        })?;
         if n == 0 {
             break;
         }
-        w.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        w.write_all(&buf[..n]).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            e.to_string()
+        })?;
         ctx.done += n as u64;
         ctx.emit(&name);
         if let Some(hook) = ctx.progress_hook.as_mut() {
@@ -480,11 +486,15 @@ pub fn copy_file_atomic<R: Runtime>(
     if let Ok(t) = meta.modified() {
         let _ = File::options().write(true).open(&tmp).and_then(|f| f.set_modified(t));
     }
+    let _ = fs::set_permissions(&tmp, meta.permissions());
+    let existed = fs::symlink_metadata(dst).is_ok();
     fs::rename(&tmp, dst).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         format!("{}: {}", dst.display(), e)
     })?;
-    ctx.created.push(dst.to_path_buf());
+    if !existed {
+        ctx.created.push(dst.to_path_buf());
+    }
     Ok(())
 }
 
@@ -504,15 +514,31 @@ pub fn copy_tree<R: Runtime>(src: &Path, dst: &Path, ctx: &mut CopyCtx<R>) -> Re
         return Ok(());
     }
     if meta.is_dir() {
-        fs::create_dir(dst).map_err(|e| format!("{}: {}", dst.display(), e))?;
-        ctx.created.push(dst.to_path_buf());
+        // Существующая папка бывает здесь только при «Заменить»: объединяем,
+        // ничего лишнего в ней не удаляя и не добавляя её в список отката.
+        let merge = fs::symlink_metadata(dst).map(|m| m.is_dir()).unwrap_or(false);
+        if !merge {
+            fs::create_dir(dst).map_err(|e| format!("{}: {}", dst.display(), e))?;
+            ctx.created.push(dst.to_path_buf());
+        }
         let rd = fs::read_dir(src).map_err(|e| format!("{}: {}", src.display(), e))?;
-        for item in rd.flatten() {
+        for item in rd {
+            // Ошибку чтения не пропускаем: при перемещении пропущенный файл был бы удалён.
+            let item = item.map_err(|e| format!("{}: {}", src.display(), e))?;
             copy_tree(&item.path(), &dst.join(item.file_name()), ctx)?;
         }
         return Ok(());
     }
     copy_file_atomic(src, dst, ctx, &meta)
+}
+
+/// Один и тот же объект на диске (по устройству и inode).
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::symlink_metadata(a), fs::symlink_metadata(b)) {
+        (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+        _ => false,
+    }
 }
 
 /// Размер источника без следования по симлинкам.
@@ -563,6 +589,8 @@ fn pump(app: &AppHandle, ops: &OpsState) {
             // работы приложения, а воркер завершается раньше, чем оно уедет.
             let ops: &OpsState = unsafe { &*(state_ptr as *const OpsState) };
             ops::execute(&app2, ops, job);
+            // Слот освободился: запускаем следующую задачу из очереди.
+            pump(&app2, ops);
         });
     }
 }
@@ -637,43 +665,30 @@ async fn remove_op(ops: State<'_, OpsState>, op_id: u64) -> Result<(), String> {
     }
 }
 
-/// Удаление в Корзину через Finder (нативно, восстановимо).
+/// Удаление в Корзину средствами системы (восстановимо).
+///
+/// Пути передаются в API как данные: никаких скриптов, собранных из имён файлов.
 #[tauri::command]
 async fn trash_paths(paths: Vec<String>) -> Result<(), String> {
-    let expanded: Vec<String> = paths.iter().map(|p| expand(p).to_string_lossy().to_string()).collect();
-    let list = expanded
-        .iter()
-        .map(|p| format!("POSIX file \"{}\"", p.replace('"', "\\\"")))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let script = format!("tell application \"Finder\" to delete {{{list}}}");
-    let out = tokio::process::Command::new("osascript")
-        .arg("-e")
-        .arg(script)
-        .output()
-        .await
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).to_string())
-    }
+    let expanded: Vec<PathBuf> = paths.iter().map(|p| expand(p)).collect();
+    tokio::task::spawn_blocking(move || {
+        #[allow(unused_mut)]
+        let mut ctx = trash::TrashContext::default();
+        #[cfg(target_os = "macos")]
+        {
+            use trash::macos::{DeleteMethod, TrashContextExtMacos};
+            ctx.set_delete_method(DeleteMethod::NsFileManager);
+        }
+        ctx.delete_all(&expanded).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-/// Безвозвратное удаление (минуя Корзину).
-///
-/// Оставлено только для внутренних нужд (откат, очистка `.part`), но снято с
-/// регистрации Tauri: невосстановимое удаление не должно быть доступно из UI,
-/// где ожидается поведение Корзины. Файл можно вернуть через Корзину.
-#[allow(dead_code)]
-async fn delete_paths(paths: Vec<String>) -> Result<(), String> {
-    for p in paths {
-        let path = expand(&p);
-        if path.is_dir() {
-            fs::remove_dir_all(&path).map_err(|e| format!("{}: {}", path.display(), e))?;
-        } else {
-            fs::remove_file(&path).map_err(|e| format!("{}: {}", path.display(), e))?;
-        }
+/// Имя должно быть именно именем, а не путём.
+fn check_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') {
+        return Err("недопустимое имя".into());
     }
     Ok(())
 }
@@ -682,8 +697,10 @@ async fn delete_paths(paths: Vec<String>) -> Result<(), String> {
 async fn rename_path(from: String, to_name: String) -> Result<String, String> {
     let src = expand(&from);
     let parent = src.parent().ok_or("нет родителя")?;
+    check_name(&to_name)?;
     let dst = parent.join(&to_name);
-    if dst.exists() {
+    // Смена только регистра на APFS указывает на тот же объект: это разрешено.
+    if fs::symlink_metadata(&dst).is_ok() && !same_file(&src, &dst) {
         return Err("файл с таким именем уже есть".into());
     }
     fs::rename(&src, &dst).map_err(|e| e.to_string())?;
@@ -692,6 +709,7 @@ async fn rename_path(from: String, to_name: String) -> Result<String, String> {
 
 #[tauri::command]
 async fn create_dir(parent: String, name: String) -> Result<String, String> {
+    check_name(&name)?;
     let p = expand(&parent).join(&name);
     if fs::symlink_metadata(&p).is_ok() {
         return Err("файл с таким именем уже есть".into());
@@ -702,6 +720,7 @@ async fn create_dir(parent: String, name: String) -> Result<String, String> {
 
 #[tauri::command]
 async fn create_file(parent: String, name: String) -> Result<String, String> {
+    check_name(&name)?;
     let p = expand(&parent).join(&name);
     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     // docx/xlsx — это ZIP-контейнеры; пустой файл Office не откроет,
@@ -837,8 +856,11 @@ async fn search_tree(root: String, query: String, limit: usize) -> Result<Vec<En
         let mut out = Vec::new();
         let mut stack = vec![(root_path, 0usize)];
         while let Some((dir, depth)) = stack.pop() {
-            if out.len() >= limit || depth > 12 {
+            if out.len() >= limit {
                 break;
+            }
+            if depth > 12 {
+                continue;
             }
             let rd = match fs::read_dir(&dir) {
                 Ok(r) => r,
@@ -1084,9 +1106,9 @@ async fn preview_info(path: String) -> Result<PreviewInfo, String> {
         "image" => {
             too_large = size > PREVIEW_IMAGE_LIMIT;
             if !too_large {
-                let mut buf = vec![0u8; 64];
-                let n = read_head(&p, &mut buf).await?;
-                dims = image_dimensions(&buf[..n]);
+                // У JPEG с EXIF размеры лежат далеко от начала файла.
+                let head = read_chunk(&p, 0, 256 * 1024).await?;
+                dims = image_dimensions(&head);
             }
         }
         "pdf" => {
@@ -1097,8 +1119,9 @@ async fn preview_info(path: String) -> Result<PreviewInfo, String> {
                 let head = read_chunk(&p, 0, 8 * 1024 * 1024).await?;
                 let mut buf = head;
                 if size > buf.len() as u64 {
-                    let tail_start = size - 8 * 1024 * 1024;
-                    let tail = read_chunk(&p, tail_start, 8 * 1024 * 1024).await?;
+                    // Хвост не должен пересекаться с головой и уходить в минус.
+                    let tail_start = size.saturating_sub(8 * 1024 * 1024).max(buf.len() as u64);
+                    let tail = read_chunk(&p, tail_start, size - tail_start).await?;
                     buf.extend_from_slice(&tail);
                 }
                 pages = pdf_pages(&buf);
@@ -1158,8 +1181,15 @@ async fn read_chunk(p: &Path, offset: u64, len: u64) -> Result<Vec<u8>, String> 
     let mut f = tokio::fs::File::open(p).await.map_err(|e| e.to_string())?;
     f.seek(SeekFrom::Start(offset)).await.map_err(|e| e.to_string())?;
     let mut buf = vec![0u8; len as usize];
-    let n = f.read(&mut buf).await.map_err(|e| e.to_string())?;
-    buf.truncate(n);
+    let mut filled = 0;
+    while filled < buf.len() {
+        let n = f.read(&mut buf[filled..]).await.map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        filled += n;
+    }
+    buf.truncate(filled);
     Ok(buf)
 }
 
