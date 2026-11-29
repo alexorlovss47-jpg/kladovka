@@ -70,6 +70,9 @@ export function FileList({
   );
   const [band, setBand] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const lastHit = useRef<string | null>(null);
+  // Протяжка только что закончилась: следующий click по пустому месту
+  // пришёл от неё же и не должен сбрасывать выделение.
+  const justDragged = useRef(false);
 
   useEffect(() => {
     if (!band) return;
@@ -88,6 +91,15 @@ export function FileList({
       }
     };
     const onUp = () => {
+      // Если рамка реально рисовалась — помечаем, что следующая click-нотификация
+      // порождена этой же протяжкой, и её надо проглотить.
+      if (dragRef.current?.anchor !== null && dragRef.current?.anchor !== undefined) {
+        justDragged.current = true;
+        // Страховка: если click почему-то не придёт, флаг не залипнет.
+        setTimeout(() => {
+          justDragged.current = false;
+        }, 300);
+      }
       dragRef.current = null;
       lastHit.current = null;
       setBand(null);
@@ -163,7 +175,14 @@ export function FileList({
       <div
         className={"list" + (isGrid ? " grid" : "") + (isCompact ? " compact" : "")}
         ref={listRef}
-        onClick={onEmptyClick}
+        onClick={(ev) => {
+          // Клик, которым закончилась протяжка, не должен снимать выделение.
+          if (justDragged.current) {
+            justDragged.current = false;
+            return;
+          }
+          onEmptyClick(ev);
+        }}
         onMouseDown={(ev) => {
           // Протяжка начинается только с пустого места (по строке — обычный клик)
           // и только левой кнопкой.
