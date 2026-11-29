@@ -109,14 +109,14 @@ export const baseName = (path: string): string => path.slice(path.lastIndexOf("/
 
 /** Шаблоны файлов для меню «Создать». */
 export const fileTemplates = (t: Dict): FileTemplate[] => [
-  { label: t.txtFile, ext: "txt", icon: "📄" },
-  { label: t.markdown, ext: "md", icon: "📝" },
-  { label: t.json, ext: "json", icon: "🧩" },
-  { label: t.csv, ext: "csv", icon: "📊" },
-  { label: t.docx, ext: "docx", icon: "📘" },
-  { label: t.xlsx, ext: "xlsx", icon: "📗" },
-  { label: t.python, ext: "py", icon: "🐍" },
-  { label: t.rust, ext: "rs", icon: "🦀" },
-  { label: t.shell, ext: "sh", icon: "⌨" },
-  { label: t.html, ext: "html", icon: "🌐" },
+  { label: t.txtFile, ext: "txt", icon: "file" },
+  { label: t.markdown, ext: "md", icon: "file" },
+  { label: t.json, ext: "json", icon: "file" },
+  { label: t.csv, ext: "csv", icon: "file" },
+  { label: t.docx, ext: "docx", icon: "file" },
+  { label: t.xlsx, ext: "xlsx", icon: "file" },
+  { label: t.python, ext: "py", icon: "file" },
+  { label: t.rust, ext: "rs", icon: "file" },
+  { label: t.shell, ext: "sh", icon: "file" },
+  { label: t.html, ext: "html", icon: "file" },
 ];

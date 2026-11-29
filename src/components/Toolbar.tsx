@@ -150,7 +150,7 @@ export function Toolbar({
               <div className="menu-label">{t.newFile}</div>
               {templates.map((tpl) => (
                 <button key={tpl.ext} className="menu-item" onClick={() => onNewFile(tpl.ext)}>
-                  <span className="menu-ico">{tpl.icon}</span> {tpl.label}
+                  <span className="menu-ico"><Icon name="file" size={14} /></span> {tpl.label}
                   <span className="menu-ext">.{tpl.ext}</span>
                 </button>
               ))}

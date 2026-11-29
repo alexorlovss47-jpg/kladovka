@@ -1,13 +1,12 @@
 # Kladovka 🦝
 
-**Native-feeling file manager for macOS, built with Tauri 2 + React.**
-Fast, small (≈4.5 MB app), no Finder quirks, no terminal.
+**A file manager for macOS that gets out of your way.**
+
+Tauri 2 + Rust + React. The app weighs ≈5.7 MB, runs natively, and never needs a terminal.
 
 ## Why
 
-Finder gets in the way: no progress percentages for multi-file copies, no disk
-panel, no cancel in the middle of an operation, no real keyboard workflow.
-Kladovka does exactly that — and nothing it doesn't need.
+Finder is fine until you copy a hundred files and get a spinner with no percentage, no disk panel, no way to cancel mid-operation, and no real keyboard workflow. Kladovka does exactly that — and nothing it doesn't need.
 
 ## Screenshots
 
@@ -21,20 +20,119 @@ Kladovka does exactly that — and nothing it doesn't need.
 
 ## Features
 
-- **Disk sidebar** — all volumes (incl. external drives in `/Volumes`) with usage bars, free/total via `statvfs`
-- **Clean listings** — macOS `._*` metadata companions, `System Volume Information`, `$RECYCLE.BIN`, `desktop.ini` and `Thumbs.db` are hidden (toggle *show hidden* to see them)
-- **Real progress** — byte-level progress events for copy/move with a **Cancel** button per operation
-- **Batch operations** — copy / move / rename / delete any selection in one action
-- **Safe delete** — everything goes to the **macOS Trash** (recoverable), hard delete is an explicit choice
-- **Create files** — txt, md, json, csv, py, rs, sh, html + **valid empty .docx / .xlsx** (real Office skeletons, not zero-byte files)
-- **Search** — recursive name search with depth/count limits, non-blocking
-- **Navigation** — breadcrumb path bar, back/forward history, symlink resolution
-- **Sortable columns** — click Name / Size / Modified to sort, click again to reverse (folders always first, natural order: `file2` before `file10`)
-- **Keyboard-first** — `↑↓` navigate, `Enter` open, `⌘C/⌘X/⌘V` clipboard, `F2` rename, `A` select all, `⌫` back
-- **Context menu** — right-click for open / rename / copy / move / trash
-- **Drag & drop** — drop files from Finder into Kladovka to copy them in
-- **Light & dark theme** — follows the system, with a manual override in Settings
-- **i18n** — Russian / English with auto-detection (⚙ in the toolbar)
+### File operations
+
+- **Copy and move with real progress** — byte-level progress events; the UI never freezes on multi-gigabyte transfers
+- **Pause and resume** — any operation can be paused and picked up again
+- **Cancel mid-flight** — a Stop button on every operation, not just the queue
+- **Operation queue** — see what is running, what is waiting, and what finished
+- **Batch operations** — copy, move, rename, and delete any selection in one action
+- **Safe delete** — everything goes to the **macOS Trash** (recoverable); hard delete is an explicit choice
+- **Data-loss guards** — atomic copies through a temporary file, "copying into itself" detection, symlink and cycle handling
+- **Concurrent-safe temp names** — the `.part` file carries op id, PID, and nanoseconds, so two windows can never clobber each other's in-flight copy
+
+### Navigation
+
+- **Dual pane** — classic two-panel layout, `F6` moves focus between them
+- **Tabs** — `⌘T` new, `⌘W` close, `⌘⌥←/→` switch
+- **Multiple windows** — `⌘N`, each with its own set of panes
+- **History** — back and forward, like a browser
+- **Breadcrumb path bar** — every segment is clickable
+- **Sidebar** — Places (Home, Documents, Downloads, Desktop, Pictures, Projects) plus every mounted volume
+- **Favourites** — star any folder; right-click the star to remove it
+- **Disks and external drives** — all volumes from `/Volumes` with usage bars, free and total via `statvfs`
+- **Symlink resolution** — following a link lands you in the real folder
+
+### Preview
+
+- **Preview pane** — `⌘I`, shows contents without opening anything
+- **Images** — PNG, JPEG, GIF, WebP, including pixel dimensions
+- **PDF** — rendered with page count
+- **Text** — up to 512 KiB, with binary-file detection
+- **Metadata** — size, modified date, kind, MIME
+- **View modes** — detailed list, grid, and compact
+
+### Search
+
+- **One search, not two** — the caret inside the field reveals everything else
+- **Search by name** — recursive through subfolders; `Enter` runs it, `Esc` clears it
+- **Filter** — by extension, size, modified period, and kind
+- **Duplicate finder** — byte-for-byte content comparison, not just matching names
+- **Largest files** — top 50 by size in the current directory
+- **Jump to result** — open the containing folder or reveal in Finder
+
+### Archives
+
+- **Create ZIP** — right-click a selection; the name comes from the first item (several items → `name-5.zip`)
+- **Extract ZIP** — right-click an archive, unpacks into a sibling folder
+- **Safe extraction** — path traversal and zip-bomb protection
+- **Permissions preserved** — file modes carry into the archive
+
+### Extra tools
+
+- **Batch rename** — `{n}` patterns, name and extension filters, preview before applying
+- **Compare directories** — what was added, removed, and changed
+- **Folder size** — recursive with progress
+- **Copy path** — straight to the clipboard
+- **Create files** — txt, md, json, csv, py, rs, sh, html, plus **valid empty .docx / .xlsx** (real Office skeletons, not zero-byte files)
+- **Create folders**
+
+### Interface
+
+- **Hand-drawn icon set** — 36 line icons at 24×24, 1.75 stroke, inheriting `currentColor` so they follow the theme (SF Symbols cannot be embedded in a webview for licensing reasons)
+- **Light and dark theme** — follows the system, with a manual override in Settings
+- **Russian and English** — auto-detected
+- **Rubber-band selection** — drag with mouse or trackpad like in Finder; `⌘`/`⇧` add to the selection
+- **Sortable columns** — click Name / Size / Modified, click again to reverse
+- **Natural ordering** — `file2` sorts before `file10`
+- **Folders always first**
+- **Clean listings** — macOS `._*` companions, `System Volume Information`, `$RECYCLE.BIN`, `desktop.ini`, and `Thumbs.db` are hidden behind the *show hidden* toggle
+- **Context menu** — open, reveal in Finder, copy, cut, paste, rename, trash, create archive, extract, favourite, new window
+- **Drag and drop** — drop files from Finder into Kladovka to copy them in
+- **Remappable shortcuts** — every action can be rebound, with conflict detection
+
+## Keyboard shortcuts
+
+Everything below is remappable in Settings (`⌘,` → Keys).
+
+### Tabs and windows
+| Action | Keys |
+|---|---|
+| New tab | `⌘T` |
+| Close tab | `⌘W` |
+| Next / previous tab | `⌘⌥→` / `⌘⌥←` |
+| New window | `⌘N` |
+| Dual pane | `⌘⇧D` |
+| Focus other pane | `F6` |
+
+### Navigation
+| Action | Keys |
+|---|---|
+| Go up | `⌫` |
+| Back / forward | `⌘←` / `⌘→` |
+| Open | `Enter` |
+| Refresh | `⌘R` |
+| Search | `⌘F` |
+| Advanced search | `⌘⇧F` |
+
+### Files
+| Action | Keys |
+|---|---|
+| Copy | `⌘C` |
+| Cut | `⌘X` |
+| Paste | `⌘V` |
+| Rename | `F2` |
+| Move to Trash | `⌘⌫` |
+| Select all | `⌘A` |
+| New folder | `⌘⇧N` |
+
+### View
+| Action | Keys |
+|---|---|
+| Show hidden files | `⌘⇧H` |
+| Preview pane | `⌘I` |
+| Extra tools | `⌘E` |
+| Shortcut help | `?` |
 
 ## Tech
 
@@ -42,23 +140,23 @@ Kladovka does exactly that — and nothing it doesn't need.
 |---|---|
 | Shell | Tauri 2 (Rust) |
 | UI | React 19 + TypeScript + Vite |
-| FS ops | `spawn_blocking` + progress events — UI never freezes on big copies |
+| FS operations | `spawn_blocking` + progress events — the UI never blocks |
 | State | atomic swaps, no UI-blocking locks |
-| Trash | native, via Finder (`osascript`) |
+| Trash | the `trash` crate (native macOS API, no `osascript`) |
+| Archives | the `zip` crate, Deflated, preserving permissions |
+| Theme and language | system settings with manual override |
 
-Rust commands: `list_dir`, `copy_paths`, `move_paths`, `trash_paths`,
-`delete_paths`, `rename_path`, `create_dir`, `create_file`, `search_tree`,
-`disk_info`, `cancel_op`, `open_path`, `reveal_path`.
+**Tests:** 132 Rust + 40 frontend. They cover the cases that used to cause data loss: symlinks, cycles, copying into itself, overwrite-on-create, and concurrent operations.
+
+**Rust commands:** `list_dir`, `copy_paths`, `move_paths`, `pause_op`, `resume_op`, `cancel_op`, `trash_paths`, `rename_path`, `create_dir`, `create_file`, `search_tree`, `advanced_search`, `largest_files`, `find_duplicates`, `create_archive`, `extract_archive`, `plan_rename`, `apply_rename`, `compare_dirs`, `folder_size`, `preview_info`, `read_text_preview`, `disk_info`, `open_path`, `reveal_path`, `new_window`.
 
 ## Install
 
-Grab the latest **DMG** from [Releases](https://github.com/alexorlovss47-jpg/kladovka/releases/latest),
-open it and drag Kladovka into Applications.
+Grab the latest **DMG** from [Releases](https://github.com/alexorlovss47-jpg/kladovka/releases/latest), open it, and drag Kladovka into Applications.
 
 Requires macOS 10.13+ on Apple Silicon (arm64).
 
-> The build is ad-hoc signed, not notarized by Apple. On first launch macOS will
-> block it — right-click the app → **Open** → **Open**, or run
+> The build is ad-hoc signed, not notarized by Apple. On first launch macOS will block it — right-click the app → **Open** → **Open**, or run
 > `xattr -dr com.apple.quarantine /Applications/Kladovka.app`.
 
 ## Build from source
@@ -70,29 +168,42 @@ pnpm install
 pnpm tauri build        # → src-tauri/target/release/bundle/dmg/
 ```
 
-To release a new version:
-
-```bash
-# 1. bump "version" in package.json, src-tauri/Cargo.toml, src-tauri/tauri.conf.json
-# 2. commit and push
-git tag v0.1.2 && git push origin v0.1.2
-```
-
-Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml),
-which builds on an Apple Silicon runner, re-signs the bundle and publishes the DMG
-to GitHub Releases. It can also be run manually from the Actions tab.
-
 For development:
 
 ```bash
 pnpm tauri dev
 ```
 
+Full check before committing (Rust + frontend + types):
+
+```bash
+./scripts/check.sh
+```
+
+### Releasing a new version
+
+```bash
+# 1. bump "version" in package.json, src-tauri/Cargo.toml, src-tauri/tauri.conf.json
+# 2. commit and push
+git tag v0.1.5 && git push origin v0.1.5
+```
+
+Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds on an Apple Silicon runner, re-signs the bundle, and publishes the DMG to GitHub Releases. It can also be run manually from the Actions tab.
+
 ## Project layout
 
 ```
-src/            React UI (App.tsx, i18n.ts, App.css)
-src-tauri/src/  Rust core (lib.rs — all FS commands)
+src/                    React UI
+  App.tsx               app assembly
+  i18n.ts               Russian and English dictionaries
+  components/           panes, toolbar, dialogs, Icon.tsx
+  hooks/                panel state, operations, search
+src-tauri/src/
+  lib.rs                file commands, copy routines
+  ops.rs                operation queue, pause and cancel
+  search.rs             search, duplicates, largest files
+  extras.rs             archives, rename, comparison
+  preview.rs            image, PDF, and text preview
 ```
 
 ## License
