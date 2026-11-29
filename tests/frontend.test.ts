@@ -141,11 +141,11 @@ test("сортировка не мутирует исходный массив",
 // ---------- пути ----------
 
 test("buildCrumbs разбивает путь", () => {
-  assert.deepEqual(buildCrumbs("/Users/alex/docs"), [
+  assert.deepEqual(buildCrumbs("/Users/demo/docs"), [
     { label: "/", path: "/" },
     { label: "Users", path: "/Users" },
-    { label: "alex", path: "/Users/alex" },
-    { label: "docs", path: "/Users/alex/docs" },
+    { label: "demo", path: "/Users/demo" },
+    { label: "docs", path: "/Users/demo/docs" },
   ]);
 });
 

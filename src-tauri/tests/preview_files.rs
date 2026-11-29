@@ -26,7 +26,7 @@ fn sandbox(tag: &str) -> std::path::PathBuf {
 
 #[test]
 fn настоящий_png_даёт_размеры() {
-    let path = "/Users/alexorlovsmail.ru/projects/kiraai-desktop/src-tauri/icons/icon.png";
+    let path = "/Users/demo/projects/demo-app/icons/icon.png";
     let Ok(bytes) = fs::read(path) else {
         eprintln!("пропуск: нет {path}");
         return;
@@ -40,7 +40,7 @@ fn настоящий_png_даёт_размеры() {
 
 #[test]
 fn настоящий_pdf_считает_страницы() {
-    let path = "/Users/alexorlovsmail.ru/Library/CloudStorage/Box-Box/Docs/AI-dlya-raboty-bez-boli-v1.pdf";
+    let path = "/Users/demo/Documents/sample.pdf";
     let Ok(bytes) = fs::read(path) else {
         eprintln!("пропуск: нет {path}");
         return;

@@ -51,10 +51,10 @@ fn без_пути_скрипт_не_генерируется() {
 
 #[test]
 fn скрипт_содержит_путь_как_js_литерал() {
-    let script = start_path_script(Some("/Users/alex/Documents")).unwrap();
+    let script = start_path_script(Some("/Users/demo/Documents")).unwrap();
     assert_eq!(
         script,
-        r#"window.__KLADOVKA_START_PATH__ = "/Users/alex/Documents";"#
+        r#"window.__KLADOVKA_START_PATH__ = "/Users/demo/Documents";"#
     );
 }
 
