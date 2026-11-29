@@ -9,6 +9,7 @@ import { useOperations } from "./hooks/useOperations";
 import { useFavorites, usePrefs } from "./hooks/useFavorites";
 import { useKeymap, prettyCombo, eventToCombo } from "./hooks/useKeymap";
 import { usePreview } from "./hooks/usePreview";
+import { useExtras } from "./hooks/useExtras";
 import {
   useAdvancedSearch,
   applyQuickFilter,
@@ -405,6 +406,7 @@ export default function App() {
   // Панель, на которой открыто меню: selection/entries берём от неё, а не от
   // активной — setState из клика ещё не применился в этом рендере.
   const menuSlice = menu ? api.slice(menu.panelId) : null;
+  const extras = useExtras();
   const menuSelection = menuSlice?.tab?.selection ?? new Set<string>();
   const menuSingle = menuSelection.size === 1 ? [...menuSelection][0] : null;
 
@@ -623,6 +625,28 @@ export default function App() {
             }}
             onNewWindow={() => void doNewWindow(targetPath ?? currentPath)}
             onToggleHidden={() => updatePrefs({ showHidden: !prefs.showHidden })}
+            archivesBusy={extras.busy}
+            canExtract={!!menuSingle && /\.zip$/i.test(menuSingle)}
+            onArchive={() => {
+              // Имя по первому выбранному элементу, как в Finder.
+              const paths = [...menuSelection];
+              if (!paths.length) return;
+              const first = paths[0].slice(paths[0].lastIndexOf("/") + 1);
+              const base = first.replace(/\.[^.]+$/, "") || "archive";
+              const name = paths.length > 1 ? `${base}-${paths.length}` : base;
+              const dir = paths[0].slice(0, paths[0].lastIndexOf("/"));
+              void extras.archive(paths, `${dir}/${name}.zip`).then((r) => {
+                if (r) api.refreshAll();
+              });
+            }}
+            onExtract={() => {
+              if (!menuSingle) return;
+              const dir = menuSingle.slice(0, menuSingle.lastIndexOf("/"));
+              const base = menuSingle.slice(menuSingle.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "");
+              void extras.extract(menuSingle, `${dir}/${base}`).then((n) => {
+                if (n !== null) api.refreshAll();
+              });
+            }}
           />
         )}
 

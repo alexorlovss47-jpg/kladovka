@@ -33,6 +33,10 @@ type Props = {
   onOpenInOtherPane: () => void;
   onNewWindow: () => void;
   onToggleHidden: () => void;
+  onArchive: () => void;
+  onExtract?: () => void;
+  canExtract?: boolean;
+  archivesBusy?: boolean;
 };
 
 export function ContextMenu(props: Props) {
@@ -117,6 +121,21 @@ export function ContextMenu(props: Props) {
             ico="rename"
           />
           <Item label={t.trash} onClick={props.onTrash} danger ico="trash" />
+          <Sep />
+          <Item
+            label={t.extraArchive}
+            onClick={props.onArchive}
+            disabled={props.archivesBusy}
+            ico="archive"
+          />
+          {props.canExtract && props.onExtract && (
+            <Item
+              label={t.extraExtract}
+              onClick={props.onExtract}
+              disabled={props.archivesBusy}
+              ico="extract"
+            />
+          )}
           <Sep />
           <Item
             label={props.isFavorite ? t.removeFromFavorites : t.addToFavorites}
