@@ -10,6 +10,7 @@ import { Toolbar } from "./Toolbar";
 import { FileList } from "./FileList";
 import { ActionBar } from "./ActionBar";
 import { FilterBar } from "./FilterBar";
+import { SearchMenu } from "./SearchMenu";
 
 type Props = {
   t: Dict;
@@ -34,6 +35,8 @@ type Props = {
   onQueryChange: (v: string) => void;
   onSearch: () => void;
   onClearSearch: () => void;
+  onToggleSearchMenu: () => void;
+  searchMenu: boolean;
   onToggleNewMenu: () => void;
   onNewFolder: () => void;
   onNewFile: (ext?: string) => void;
@@ -45,7 +48,7 @@ type Props = {
   previewOpen: boolean;
   quickFilter: QuickFilter;
   onQuickFilterChange: (f: QuickFilter) => void;
-  onOpenAdvancedSearch: () => void;
+  onOpenAdvancedSearch: (mode: "filter" | "duplicates" | "largest") => void;
   onSort: (k: TabState["sortKey"]) => void;
   onClickEntry: (e: Entry, ev: React.MouseEvent, list: Entry[]) => void;
   onDragSelect: (anchor: string | null, path: string, additive: boolean, list: Entry[]) => void;
@@ -88,6 +91,8 @@ export function Panel({
   onQueryChange,
   onSearch,
   onClearSearch,
+  onToggleSearchMenu,
+  searchMenu,
   onToggleNewMenu,
   onNewFolder,
   onNewFile,
@@ -161,6 +166,8 @@ export function Panel({
         onQueryChange={onQueryChange}
         onSearch={onSearch}
         onClearSearch={onClearSearch}
+        onToggleSearchMenu={onToggleSearchMenu}
+        searchMenu={searchMenu}
         onToggleNewMenu={onToggleNewMenu}
         onNewFolder={onNewFolder}
         onNewFile={onNewFile}
@@ -170,7 +177,25 @@ export function Panel({
         onOpenShortcuts={onOpenShortcuts}
         onTogglePreview={onTogglePreview}
         previewOpen={previewOpen}
-      />
+      >
+        <SearchMenu
+          t={t}
+          query={tab.query}
+          onAdvanced={() => {
+            onToggleSearchMenu();
+            onOpenAdvancedSearch("filter");
+          }}
+          onDuplicates={() => {
+            onToggleSearchMenu();
+            onOpenAdvancedSearch("duplicates");
+          }}
+          onLargest={() => {
+            onToggleSearchMenu();
+            onOpenAdvancedSearch("largest");
+          }}
+          onClose={onToggleSearchMenu}
+        />
+      </Toolbar>
 
       {tab.listing && (
         <div className="path-bar">
@@ -195,7 +220,6 @@ export function Panel({
         total={entries.length}
         shown={visible.length}
         onChange={onQuickFilterChange}
-        onOpenAdvanced={onOpenAdvancedSearch}
       />
 
       {tab.error && (

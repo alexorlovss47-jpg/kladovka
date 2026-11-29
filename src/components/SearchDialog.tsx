@@ -22,6 +22,7 @@ type Props = {
   onReveal: (path: string) => void;
   onGoTo: (path: string) => void;
   onClose: () => void;
+  initialMode?: Mode;
 };
 
 type Mode = "filter" | "duplicates" | "largest";
@@ -61,8 +62,9 @@ export function SearchDialog({
   onReveal,
   onGoTo,
   onClose,
+  initialMode,
 }: Props) {
-  const [mode, setMode] = useState<Mode>("filter");
+  const [mode, setMode] = useState<Mode>(initialMode ?? "filter");
   const fmtSize = fmtSizeWith(t);
 
   /** Ближайший период по значению modified_after. */

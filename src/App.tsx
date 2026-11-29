@@ -68,6 +68,8 @@ export default function App() {
   const [dropActive, setDropActive] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchMenuPane, setSearchMenuPane] = useState<string | null>(null);
+  const [searchMode, setSearchMode] = useState<"filter" | "duplicates" | "largest">("filter");
   const [extrasOpen, setExtrasOpen] = useState(false);
   const [quickFilter, setQuickFilter] = useState<QuickFilter>(DEFAULT_QUICK);
   const [searchFilter, setSearchFilter] = useState<SearchFilter>({
@@ -456,6 +458,13 @@ export default function App() {
                 api.setQuery(pid, "");
                 void api.search(pid, "");
               }}
+              onToggleSearchMenu={() => setSearchMenuPane((cur) => (cur === pid ? null : pid))}
+              searchMenu={searchMenuPane === pid}
+              onOpenAdvancedSearch={(mode) => {
+                setSearchMenuPane(null);
+                setSearchMode(mode);
+                setSearchOpen(true);
+              }}
               onToggleNewMenu={() => setNewMenuPane((cur) => (cur === pid ? null : pid))}
               onNewFolder={() => {
                 setNewMenuPane(null);
@@ -478,7 +487,6 @@ export default function App() {
               previewOpen={previewOpen}
               quickFilter={quickFilter}
               onQuickFilterChange={setQuickFilter}
-              onOpenAdvancedSearch={() => setSearchOpen(true)}
               onSort={(k) => api.setSort(pid, k)}
               onClickEntry={(e, ev, list) => api.clickEntry(pid, e, ev, list)}
               onDragSelect={(anchor, path, additive, list) =>
@@ -641,6 +649,7 @@ export default function App() {
               api.go(activeId, dir);
             }}
             onClose={() => setSearchOpen(false)}
+            initialMode={searchMode}
           />
         )}
 

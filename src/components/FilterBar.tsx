@@ -9,7 +9,6 @@ type Props = {
   total: number;
   shown: number;
   onChange: (f: QuickFilter) => void;
-  onOpenAdvanced: () => void;
 };
 
 const SIZES: { label: string; value: number | null }[] = [
@@ -21,7 +20,7 @@ const SIZES: { label: string; value: number | null }[] = [
   { label: ">100M", value: 100 * 1024 * 1024 },
 ];
 
-export function FilterBar({ t, filter, total, shown, onChange, onOpenAdvanced }: Props) {
+export function FilterBar({ t, filter, total, shown, onChange }: Props) {
   const active =
     filter.ext !== "" || filter.minSize !== null || filter.period !== "all" || filter.kind !== "all";
 
@@ -93,10 +92,6 @@ export function FilterBar({ t, filter, total, shown, onChange, onOpenAdvanced }:
           </button>
         </>
       )}
-
-      <button className="fb-advanced" onClick={onOpenAdvanced} title={t.searchTitle}>
-        ⌕ {t.searchTitle}
-      </button>
     </div>
   );
 }

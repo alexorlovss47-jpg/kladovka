@@ -1,6 +1,7 @@
 /** Верхняя панель: история, крошки, поиск, создание, переключатели. */
 
 import type { Dict } from "../i18n";
+import { useEffect } from "react";
 import { fileTemplates } from "../format";
 import type { Crumb, ViewMode } from "../types";
 
@@ -21,6 +22,9 @@ type Props = {
   onQueryChange: (v: string) => void;
   onSearch: () => void;
   onClearSearch: () => void;
+  onToggleSearchMenu?: () => void;
+  searchMenu?: boolean;
+  children?: React.ReactNode;
   onToggleNewMenu: () => void;
   onNewFolder: () => void;
   onNewFile: (ext?: string) => void;
@@ -52,6 +56,9 @@ export function Toolbar({
   onQueryChange,
   onSearch,
   onClearSearch,
+  onToggleSearchMenu,
+  searchMenu,
+  children,
   onToggleNewMenu,
   onNewFolder,
   onNewFile,
@@ -66,6 +73,19 @@ export function Toolbar({
   dualPane,
 }: Props) {
   const templates = fileTemplates(t);
+
+  // Escape закрывает меню расширенного поиска, не трогая остальной интерфейс.
+  useEffect(() => {
+    if (!searchMenu || !onToggleSearchMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onToggleSearchMenu();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [searchMenu, onToggleSearchMenu]);
 
   return (
     <div className="toolbar">
@@ -90,16 +110,29 @@ export function Toolbar({
         ))}
       </div>
 
-      <input
-        className="search"
-        placeholder={t.searchPlaceholder}
-        value={query}
-        onChange={(e) => onQueryChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") onSearch();
-          if (e.key === "Escape") onClearSearch();
-        }}
-      />
+      <div className="search-wrap">
+        <input
+          className="search"
+          placeholder={t.searchPlaceholder}
+          value={query}
+          onChange={(e) => onQueryChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") onSearch();
+            if (e.key === "Escape") onClearSearch();
+          }}
+        />
+        {onToggleSearchMenu && (
+          <button
+            className={"search-adv" + (searchMenu ? " on" : "")}
+            onClick={onToggleSearchMenu}
+            title={t.searchMenuHint}
+            aria-label={t.searchMenuHint}
+          >
+            ⌄
+          </button>
+        )}
+        {searchMenu && children}
+      </div>
 
       <div className="new-menu-wrap">
         <button className="tb new-btn" onClick={onToggleNewMenu} title={t.create}>

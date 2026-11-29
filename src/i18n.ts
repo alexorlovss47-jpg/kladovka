@@ -183,6 +183,10 @@ const ru = {
     togglePreview: "Панель просмотра",
     // этап 5: поиск и фильтрация
     searchTitle: "Поиск",
+    searchMenuHint: "Расширенный поиск",
+    searchMenuFilter: "Фильтр по размеру и дате",
+    searchMenuFilterHint: "Расширение, размер, период изменения",
+    searchMenuEnter: "поиск по имени во вложенных папках",
     searchIn: "В каталоге:",
     searchTabFilter: "Фильтр",
     searchTabDuplicates: "Дубликаты",
@@ -477,6 +481,10 @@ const en: Dict = {
     togglePreview: "Preview pane",
     // stage 5: search and filtering
     searchTitle: "Search",
+    searchMenuHint: "Advanced search",
+    searchMenuFilter: "Filter by size and date",
+    searchMenuFilterHint: "Extension, size, modified period",
+    searchMenuEnter: "search by name in subfolders",
     searchIn: "In folder:",
     searchTabFilter: "Filter",
     searchTabDuplicates: "Duplicates",
