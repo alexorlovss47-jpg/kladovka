@@ -3,6 +3,7 @@
 import type { Dict } from "../i18n";
 import { fmtSizeWith, fmtDate, iconFor } from "../format";
 import type { Entry, PreviewInfo, TextPreview } from "../types";
+import { Icon } from "./Icon";
 
 type Props = {
   t: Dict;
@@ -52,7 +53,7 @@ export function PreviewPane({
       <div className="pv-head">
         <span className="pv-title">{t.preview}</span>
         <button className="pv-close" onClick={onClose} title={t.close}>
-          ✕
+          <Icon name="close" size={12} />
         </button>
       </div>
 
@@ -88,7 +89,7 @@ export function PreviewPane({
                   <pre className="pv-text">{text.content}</pre>
                 ) : info.too_large ? (
                   <div className="pv-placeholder">
-                    <div className="pv-big-ico">📄</div>
+                    <div className="pv-big-ico"><Icon name="file" size={48} /></div>
                     <div className="pv-dim">
                       {t.tooLarge} ({fmtSize(info.size)})
                     </div>
@@ -116,7 +117,7 @@ export function PreviewPane({
 
             {info.kind === "directory" && (
               <div className="pv-placeholder">
-                <div className="pv-big-ico">📁</div>
+                <div className="pv-big-ico"><Icon name="folder" size={48} /></div>
                 <div className="pv-dim">{t.previewFolderHint}</div>
               </div>
             )}

@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { Dict } from "../i18n";
 import { fmtSizeWith, iconFor } from "../format";
 import type { DuplicateGroup, Entry, SearchFilter, SearchResult } from "../types";
+import { Icon } from "./Icon";
 
 type Props = {
   t: Dict;
@@ -324,7 +325,7 @@ export function SearchDialog({
                   </div>
                   {g.entries.map((e) => (
                     <div key={e.path} className="sd-item" title={e.path}>
-                      <span className="ico">📄</span>
+                      <span className="ico"><Icon name="file" size={14} /></span>
                       <span className="sd-item-name">{e.path}</span>
                       <button className="sd-reveal" onClick={() => onReveal(e.path)}>
                         ⤴

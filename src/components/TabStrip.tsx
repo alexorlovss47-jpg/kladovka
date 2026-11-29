@@ -2,6 +2,7 @@
 
 import type { Dict } from "../i18n";
 import type { TabState } from "../types";
+import { Icon } from "./Icon";
 
 type Props = {
   t: Dict;
@@ -38,13 +39,13 @@ export function TabStrip({ t, tabs, activeTabId, onSelect, onClose, onNew }: Pro
                 onClose(tab.id);
               }}
             >
-              ✕
+              <Icon name="close" size={12} />
             </button>
           )}
         </div>
       ))}
       <button className="tab-new" onClick={onNew} title={t.newTab}>
-        +
+        <Icon name="plus" size={14} />
       </button>
     </div>
   );

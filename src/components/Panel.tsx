@@ -11,6 +11,7 @@ import { FileList } from "./FileList";
 import { ActionBar } from "./ActionBar";
 import { FilterBar } from "./FilterBar";
 import { SearchMenu } from "./SearchMenu";
+import { Icon } from "./Icon";
 
 type Props = {
   t: Dict;
@@ -224,7 +225,7 @@ export function Panel({
 
       {tab.error && (
         <div className="error" onClick={onClearError}>
-          {tab.error} <span className="err-x">✕</span>
+          {tab.error} <span className="err-x"><Icon name="close" size={12} /></span>
         </div>
       )}
 

@@ -3,6 +3,7 @@
 import type { Dict } from "../i18n";
 import { fmtSizeWith } from "../format";
 import type { OpInfo, OpStatus } from "../types";
+import { Icon } from "./Icon";
 
 type Props = {
   t: Dict;
@@ -75,17 +76,17 @@ export function OperationsPanel({ t, active, finished, onPause, onResume, onCanc
                 )}
                 {op.status === "paused" && (
                   <button className="op-btn" onClick={() => onResume(op.id)} title={t.opsResume}>
-                    ▶
+                    <Icon name="play" size={12} />
                   </button>
                 )}
                 {isActive && (
                   <button className="op-btn danger" onClick={() => onCancel(op.id)} title={t.opsCancel}>
-                    ✕
+                    <Icon name="stop" size={12} />
                   </button>
                 )}
                 {!isActive && (
                   <button className="op-btn" onClick={() => onDismiss(op.id)} title={t.opsDismiss}>
-                    ✕
+                    <Icon name="close" size={12} />
                   </button>
                 )}
               </span>

@@ -3,6 +3,7 @@
 import type { Dict, Lang } from "../i18n";
 import { playSound, saveSoundSettings, type SoundName, type SoundSettings } from "../sounds";
 import type { ThemePref, ViewMode } from "../types";
+import { Icon } from "./Icon";
 
 type Props = {
   t: Dict;
@@ -85,16 +86,16 @@ export function SettingsModal({
           <span className="set-label">{t.viewMode}</span>
           <div className="lang-opts">
             {([
-              ["list", t.viewList, "☰"],
-              ["grid", t.viewGrid, "▦"],
-              ["compact", t.viewCompact, "≡"],
+              ["list", t.viewList, "view-list"],
+              ["grid", t.viewGrid, "view-grid"],
+              ["compact", t.viewCompact, "layers"],
             ] as const).map(([v, label, ico]) => (
               <button
                 key={v}
                 className={"lang-btn" + (viewMode === v ? " active" : "")}
                 onClick={() => onViewModeChange(v)}
               >
-                {ico} {label}
+                <Icon name={ico} size={14} /> {label}
               </button>
             ))}
           </div>

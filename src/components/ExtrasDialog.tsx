@@ -5,6 +5,7 @@ import type { Dict } from "../i18n";
 import { fmtSizeWith } from "../format";
 import { useExtras } from "../hooks/useExtras";
 import type { RenamePlan } from "../types";
+import { Icon } from "./Icon";
 
 type Props = {
   t: Dict;
@@ -59,17 +60,17 @@ export function ExtrasDialog({ t, root, selection, onClose, onRefresh }: Props) 
 
         <div className="sd-tabs">
           {([
-            ["archive", t.extraArchive, "🗜"],
-            ["rename", t.extraRename, "✎"],
-            ["compare", t.extraCompare, "⇄"],
-            ["size", t.extraFolderSize, "📊"],
+            ["archive", t.extraArchive, "archive"],
+            ["rename", t.extraRename, "rename"],
+            ["compare", t.extraCompare, "move-pane"],
+            ["size", t.extraFolderSize, "layers"],
           ] as const).map(([m, label, ico]) => (
             <button
               key={m}
               className={"sd-tab" + (mode === m ? " active" : "")}
               onClick={() => setMode(m)}
             >
-              {ico} {label}
+              <Icon name={ico} size={14} /> {label}
             </button>
           ))}
         </div>

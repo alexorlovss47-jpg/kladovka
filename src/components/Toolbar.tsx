@@ -3,6 +3,7 @@
 import type { Dict } from "../i18n";
 import { useEffect } from "react";
 import { fileTemplates } from "../format";
+import { Icon } from "./Icon";
 import type { Crumb, ViewMode } from "../types";
 
 type Props = {
@@ -90,13 +91,13 @@ export function Toolbar({
   return (
     <div className="toolbar">
       <button className="tb" onClick={onBack} disabled={!canBack} title={t.back}>
-        ←
+        <Icon name="back" />
       </button>
       <button className="tb" onClick={onForward} disabled={!canForward} title={t.forward}>
-        →
+        <Icon name="forward" />
       </button>
       <button className="tb" onClick={onUp} disabled={!canUp} title={t.up}>
-        ↑
+        <Icon name="up" />
       </button>
 
       <div className="crumbs">
@@ -128,7 +129,7 @@ export function Toolbar({
             title={t.searchMenuHint}
             aria-label={t.searchMenuHint}
           >
-            ⌄
+            <Icon name="up" size={12} style={{ transform: "rotate(180deg)" }} />
           </button>
         )}
         {searchMenu && children}
@@ -143,7 +144,7 @@ export function Toolbar({
             <div className="menu-backdrop" onClick={onToggleNewMenu} />
             <div className="menu">
               <button className="menu-item" onClick={onNewFolder}>
-                <span className="menu-ico">📁</span> {t.newFolder}
+                <span className="menu-ico"><Icon name="new-folder" /></span> {t.newFolder}
               </button>
               <div className="menu-sep" />
               <div className="menu-label">{t.newFile}</div>
@@ -158,11 +159,15 @@ export function Toolbar({
         )}
       </div>
 
-      <button className="tb" onClick={onToggleHidden} title={t.showHidden}>
-        {showHidden ? "👁" : "🚫"}
+      <button
+        className={"tb" + (showHidden ? " on" : "")}
+        onClick={onToggleHidden}
+        title={t.showHidden}
+      >
+        <Icon name="eye" />
       </button>
       <button className="tb" onClick={onRefresh} title={t.refresh}>
-        ⟳
+        <Icon name="refresh" />
       </button>
       {onTogglePreview && (
         <button
@@ -170,7 +175,7 @@ export function Toolbar({
           onClick={onTogglePreview}
           title={t.togglePreview}
         >
-          👁
+          <Icon name="preview" />
         </button>
       )}
       {onViewMode && (
@@ -179,7 +184,7 @@ export function Toolbar({
           title={`${t.viewMode}: ${viewMode === "list" ? t.viewList : viewMode === "grid" ? t.viewGrid : t.viewCompact}`}
           onClick={() => onViewMode(viewMode === "list" ? "grid" : viewMode === "grid" ? "compact" : "list")}
         >
-          {viewMode === "list" ? "☰" : viewMode === "grid" ? "▦" : "≡"}
+          <Icon name={viewMode === "grid" ? "view-grid" : "view-list"} />
         </button>
       )}
       {onToggleDualPane && (
@@ -188,14 +193,14 @@ export function Toolbar({
           onClick={onToggleDualPane}
           title={t.toggleDualPane}
         >
-          ◫
+          <Icon name="dual-pane" />
         </button>
       )}
       <button className="tb" onClick={onOpenSettings} title={t.settings}>
-        ⚙
+        <Icon name="settings" />
       </button>
       <button className="tb" onClick={onOpenShortcuts} title={t.shortcuts}>
-        ?
+        <Icon name="keyboard" />
       </button>
     </div>
   );

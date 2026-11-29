@@ -2,6 +2,7 @@
 
 import type { Dict } from "../i18n";
 import type { QuickFilter } from "../types";
+import { Icon } from "./Icon";
 
 type Props = {
   t: Dict;
@@ -88,7 +89,7 @@ export function FilterBar({ t, filter, total, shown, onChange }: Props) {
             }
             title={t.filterReset}
           >
-            ✕
+            <Icon name="close" size={12} />
           </button>
         </>
       )}

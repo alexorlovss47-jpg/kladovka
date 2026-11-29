@@ -3,6 +3,7 @@
 import type { Dict } from "../i18n";
 import { fmtSizeWith, placeLabel } from "../format";
 import type { DiskInfo, Favorite } from "../types";
+import { Icon } from "./Icon";
 
 type Props = {
   places: DiskInfo[];
@@ -46,7 +47,7 @@ export function Sidebar({ places, disks, favorites, currentPath, t, onGo, onRemo
               }}
               title={f.path}
             >
-              <span className="side-ico">★</span>
+              <span className="side-ico"><Icon name="star-filled" size={13} /></span>
               <span className="disk-name">{f.name}</span>
             </button>
           ))}

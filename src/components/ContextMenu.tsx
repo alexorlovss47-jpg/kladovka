@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { Dict } from "../i18n";
 import type { ClipboardState } from "../types";
+import { Icon, type IconName } from "./Icon";
 
 export type MenuTarget =
   | { kind: "entry"; path: string; isDir: boolean }
@@ -70,7 +71,7 @@ export function ContextMenu(props: Props) {
     onClick: () => void;
     disabled?: boolean;
     danger?: boolean;
-    ico?: string;
+    ico?: IconName;
   }) => (
     <button
       className={"menu-item" + (danger ? " danger" : "")}
@@ -80,7 +81,7 @@ export function ContextMenu(props: Props) {
         onClick();
       }}
     >
-      {ico && <span className="menu-ico">{ico}</span>} {label}
+      {ico && <span className="menu-ico"><Icon name={ico} /></span>} {label}
     </button>
   );
 
@@ -90,8 +91,8 @@ export function ContextMenu(props: Props) {
     <div className="menu ctx-menu" ref={ref} style={style}>
       {target.kind === "entry" ? (
         <>
-          <Item label={t.open} onClick={props.onOpen} ico="↗" />
-          <Item label={t.revealInFinder} onClick={props.onReveal} ico="🔍" />
+          <Item label={t.open} onClick={props.onOpen} ico="open" />
+          <Item label={t.revealInFinder} onClick={props.onReveal} ico="reveal" />
           <Sep />
           <Item
             label={
@@ -100,43 +101,43 @@ export function ContextMenu(props: Props) {
                 : t.copy
             }
             onClick={props.onCopy}
-            ico="⧉"
+            ico="copy"
           />
           <Item
             label={props.selectionSize > 1 ? `${t.cut} (${props.selectionSize})` : t.cut}
             onClick={props.onCut}
-            ico="✂"
+            ico="cut"
           />
-          <Item label={t.paste} onClick={props.onPaste} disabled={!props.clipboard} ico="📥" />
+          <Item label={t.paste} onClick={props.onPaste} disabled={!props.clipboard} ico="paste" />
           <Sep />
           <Item
             label={t.rename}
             onClick={props.onRename}
             disabled={props.selectionSize > 1}
-            ico="✎"
+            ico="rename"
           />
-          <Item label={t.trash} onClick={props.onTrash} danger ico="🗑" />
+          <Item label={t.trash} onClick={props.onTrash} danger ico="trash" />
           <Sep />
           <Item
             label={props.isFavorite ? t.removeFromFavorites : t.addToFavorites}
             onClick={props.onToggleFavorite}
-            ico="★"
+            ico="star"
           />
           {target.isDir && props.dualPane && (
-            <Item label={t.openInOtherPane} onClick={props.onOpenInOtherPane} ico="⇄" />
+            <Item label={t.openInOtherPane} onClick={props.onOpenInOtherPane} ico="move-pane" />
           )}
-          {target.isDir && <Item label={t.newWindow} onClick={props.onNewWindow} ico="▤" />}
+          {target.isDir && <Item label={t.newWindow} onClick={props.onNewWindow} ico="window" />}
         </>
       ) : (
         <>
-          <Item label={t.newFolder} onClick={props.onNewFolder} ico="📁" />
-          <Item label={t.newFile} onClick={props.onNewFile} ico="📄" />
+          <Item label={t.newFolder} onClick={props.onNewFolder} ico="new-folder" />
+          <Item label={t.newFile} onClick={props.onNewFile} ico="new-file" />
           <Sep />
-          <Item label={t.paste} onClick={props.onPaste} disabled={!props.clipboard} ico="📥" />
+          <Item label={t.paste} onClick={props.onPaste} disabled={!props.clipboard} ico="paste" />
           <Sep />
-          <Item label={t.refresh} onClick={props.onRefresh} ico="⟳" />
-          <Item label={t.showHidden} onClick={props.onToggleHidden} ico="👁" />
-          <Item label={t.newWindow} onClick={props.onNewWindow} ico="▤" />
+          <Item label={t.refresh} onClick={props.onRefresh} ico="refresh" />
+          <Item label={t.showHidden} onClick={props.onToggleHidden} ico="eye" />
+          <Item label={t.newWindow} onClick={props.onNewWindow} ico="window" />
         </>
       )}
     </div>
