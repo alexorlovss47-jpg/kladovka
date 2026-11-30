@@ -183,6 +183,15 @@ export type SearchResult = {
 /** Группа дубликатов. */
 export type DuplicateGroup = { size: number; entries: Entry[] };
 
+/** Установленное приложение (зеркалит AppEntry из apps.rs). */
+export type AppEntry = {
+  name: string;
+  path: string;
+  bundle_id: string | null;
+  version: string | null;
+  icon: string | null;
+};
+
 /** Быстрые фильтры поверх текущего каталога (без обхода дерева). */
 export type QuickFilter = {
   ext: string;

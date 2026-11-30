@@ -7,6 +7,7 @@ import { usePanels } from "./hooks/usePanels";
 import { useFileOperations } from "./hooks/useFileOperations";
 import { useOperations } from "./hooks/useOperations";
 import { useFavorites, usePrefs } from "./hooks/useFavorites";
+import { useApps } from "./hooks/useApps";
 import { useKeymap, prettyCombo, eventToCombo } from "./hooks/useKeymap";
 import { usePreview } from "./hooks/usePreview";
 import { useExtras } from "./hooks/useExtras";
@@ -57,6 +58,7 @@ export default function App() {
   setDateLocale(lang);
 
   const { prefs, update: updatePrefs } = usePrefs();
+  const { apps } = useApps(true);
   const [home, setHome] = useState<string | null>(null);
   const [places, setPlaces] = useState<DiskInfo[]>([]);
   const [disks, setDisks] = useState<DiskInfo[]>([]);
@@ -420,10 +422,13 @@ export default function App() {
         places={places}
         disks={disks}
         favorites={favs.favorites}
+        apps={apps}
         currentPath={currentPath}
         t={t}
         onGo={(path) => api.go(activeId, path)}
         onRemoveFavorite={favs.removeFavorite}
+        onLaunchApp={(path) => invoke("open_path", { path }).catch(() => {})}
+        onRevealApp={(path) => invoke("reveal_path", { path }).catch(() => {})}
       />
 
       <main className="main">

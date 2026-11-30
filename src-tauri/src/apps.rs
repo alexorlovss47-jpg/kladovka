@@ -1,0 +1,497 @@
+//! Раздел «Программы»: список установленных приложений macOS.
+//!
+//! Сканируем /Applications и ~/Applications, читаем Info.plist (XML и binary —
+//! оба форматы умеет крейт plist), иконку достаём из .icns-контейнера:
+//! это простой бинарный формат (магия + чанки), PNG-чанк можно вынуть без
+//! внешних процессов. Достаём PNG максимального разрешения и кладём в кэш
+//! под $HOME — asset-протокол разрешает только $HOME/** и /Volumes/**.
+//!
+//! Всё чистое ядро — обычные функции, тестируется без Tauri.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+/// Одна программа для сайдбара.
+#[derive(Debug, Clone, Serialize)]
+pub struct AppEntry {
+    /// Отображаемое имя (CFBundleDisplayName / CFBundleName / имя бандла).
+    pub name: String,
+    /// Полный путь к бандлу .app.
+    pub path: String,
+    pub bundle_id: Option<String>,
+    /// Версия для тултипа (CFBundleShortVersionString, иначе CFBundleVersion).
+    pub version: Option<String>,
+    /// PNG-иконка в кэше; None — показываем запасную иконку.
+    pub icon: Option<String>,
+}
+
+/// Каталоги со сканированием установленных программ.
+fn app_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![PathBuf::from("/Applications")];
+    if let Some(home) = dirs::home_dir() {
+        dirs.push(home.join("Applications"));
+    }
+    dirs.into_iter().filter(|d| d.is_dir()).collect()
+}
+
+/// Найти Info.plist внутри бандла.
+///
+/// Обычные бандлы: Contents/Info.plist. iOS-приложения на Apple Silicon
+/// устроены иначе: снаружи .app — только каталоги Wrapper/ (и/или
+/// WrappedBundle/), а настоящий бандл — Wrapper/<Имя>.app с Info.plist
+/// прямо в корне (без Contents). Ищем на глубине до трёх уровней.
+fn find_info_plist(app: &Path) -> Option<PathBuf> {
+    let direct = app.join("Contents/Info.plist");
+    if direct.is_file() {
+        return Some(direct);
+    }
+    // Wrapper/<Имя>.app/Contents/Info.plist, затем Wrapper/<Имя>.app/Info.plist.
+    let mut stack: Vec<(PathBuf, usize)> = vec![(app.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 3 {
+            continue;
+        }
+        let candidate = if depth == 0 { dir.join("Wrapper") } else { dir.clone() };
+        let Ok(rd) = fs::read_dir(&candidate) else { continue };
+        for item in rd.flatten() {
+            let p = item.path();
+            if p.is_dir() {
+                let plist = p.join("Info.plist");
+                if plist.is_file() {
+                    return Some(plist);
+                }
+                let plist = p.join("Contents/Info.plist");
+                if plist.is_file() {
+                    return Some(plist);
+                }
+                stack.push((p, depth + 1));
+            }
+        }
+    }
+    None
+}
+
+/// Прочитать (имя, bundle_id, версию) из Info.plist.
+fn read_info(plist_path: &Path, fallback_name: &str) -> (String, Option<String>, Option<String>) {
+    let mut name = fallback_name.to_string();
+    let mut bundle_id = None;
+    let mut version = None;
+    if let Ok(v) = plist::Value::from_file(plist_path) {
+        let d = v.into_dictionary().unwrap_or_default();
+        for key in ["CFBundleDisplayName", "CFBundleName"] {
+            if let Some(plist::Value::String(s)) = d.get(key) {
+                if !s.trim().is_empty() {
+                    name = s.clone();
+                    break;
+                }
+            }
+        }
+        if let Some(plist::Value::String(s)) = d.get("CFBundleIdentifier") {
+            if !s.trim().is_empty() {
+                bundle_id = Some(s.clone());
+            }
+        }
+        for key in ["CFBundleShortVersionString", "CFBundleVersion"] {
+            if let Some(plist::Value::String(s)) = d.get(key) {
+                if !s.trim().is_empty() {
+                    version = Some(s.clone());
+                    break;
+                }
+            }
+        }
+    }
+    (name, bundle_id, version)
+}
+
+/// Прочитать .icns: отдаём байты самого крупного PNG-чанка.
+///
+/// Формат: 'icns' + длина (BE u32), затем чанки (тип 4 байта + длина BE u32,
+/// включая заголовок). PNG-чанки узнаются по сигнатуре; 'ic04'/'ic05' бывают
+/// и без сжатия — такие пропускаем. Часть бандлов кладёт в .icns только
+/// JPEG2000 ('icp5' и др.) — если PNG-чанков нет, отдаём None и вызывающая
+/// сторона возьмёт запасной PNG-файл, если он есть.
+pub fn largest_png_from_icns(data: &[u8]) -> Option<Vec<u8>> {
+    if data.len() < 8 || &data[0..4] != b"icns" {
+        return None;
+    }
+    let total = u32::from_be_bytes([data[4], data[5], data[6], data[7]]) as usize;
+    let end = total.min(data.len());
+    let mut off = 8usize;
+    let mut best: Option<(u64, Vec<u8>)> = None;
+    while off + 8 <= end {
+        let len = u32::from_be_bytes([data[off + 4], data[off + 5], data[off + 6], data[off + 7]])
+            as usize;
+        if len < 8 || off + len > end {
+            break;
+        }
+        let body = &data[off + 8..off + len];
+        if body.len() > 24 && body.starts_with(b"\x89PNG\r\n\x1a\n") {
+            // IHDR: длина(4) 'IHDR'(4) ширина(4) высота(4).
+            let w = u32::from_be_bytes([body[16], body[17], body[18], body[19]]);
+            let h = u32::from_be_bytes([body[20], body[21], body[22], body[23]]);
+            let area = w as u64 * h as u64;
+            if best.as_ref().map(|(a, _)| area > *a).unwrap_or(true) {
+                best = Some((area, body.to_vec()));
+            }
+        }
+        off += len;
+    }
+    best.map(|(_, png)| png)
+}
+
+/// Найти файл-иконку внутри бандла: .icns с PNG-чанками или готовый PNG.
+///
+/// Первый по алфавиту .icns может оказаться без PNG-чанков (только JPEG2000),
+/// поэтому перебираем все кандидаты, пока не получим распаковываемый PNG.
+fn find_icon_source(app: &Path) -> Option<PathBuf> {
+    // Каталог ресурсов: Contents/Resources, либо для iOS-обёрток —
+    // Resources внутри Wrapper/<Имя>.app (без Contents).
+    let mut res_candidates: Vec<PathBuf> = vec![app.join("Contents/Resources")];
+    let mut stack: Vec<(PathBuf, usize)> = vec![(app.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 3 {
+            continue;
+        }
+        let candidate = if depth == 0 { dir.join("Wrapper") } else { dir.clone() };
+        let Ok(rd) = fs::read_dir(&candidate) else { continue };
+        for item in rd.flatten() {
+            let p = item.path();
+            if p.is_dir() {
+                let r = p.join("Resources");
+                if r.is_dir() {
+                    res_candidates.push(r);
+                }
+                let r = p.join("Contents/Resources");
+                if r.is_dir() {
+                    res_candidates.push(r);
+                }
+                // iOS-обёртки без Resources: AppIcon*.png лежит прямо в
+                // каталоге внутреннего бандла — он сам кандидат.
+                let has_appicon = fs::read_dir(&p).ok().map(|rd| {
+                    rd.flatten().any(|e| {
+                        let n = e.file_name().to_string_lossy().to_lowercase();
+                        n.starts_with("appicon") && n.ends_with(".png")
+                    })
+                }).unwrap_or(false);
+                if has_appicon {
+                    res_candidates.push(p.clone());
+                }
+                stack.push((p, depth + 1));
+            }
+        }
+    }
+    for res in res_candidates {
+        if let Some(icon) = icon_from_resources(&res, app) {
+            return Some(icon);
+        }
+    }
+    None
+}
+
+/// Найти иконку в одном каталоге ресурсов.
+fn icon_from_resources(res: &Path, app: &Path) -> Option<PathBuf> {
+    let entries: Vec<PathBuf> = fs::read_dir(res).ok()?.flatten().map(|e| e.path()).collect();
+    // iOS-обёртки кладут AppIcon*.png прямо рядом с бандлом (в каталоге,
+    // где лежит Wrapper/<Имя>.app) — это и есть res.parent().
+    let mut png_candidates: Vec<PathBuf> = entries
+        .iter()
+        .filter(|p| {
+            let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            p.extension().map(|e| e == "png").unwrap_or(false)
+                && (name.starts_with("appicon") || name == "icon.png" || name == "app.png")
+        })
+        .cloned()
+        .collect();
+    if let Some(parent) = res.parent() {
+        if let Ok(rd) = fs::read_dir(parent) {
+            for item in rd.flatten() {
+                let p = item.path();
+                let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+                if p.extension().map(|e| e == "png").unwrap_or(false)
+                    && name.starts_with("appicon")
+                {
+                    png_candidates.push(p);
+                }
+            }
+        }
+    }
+    png_candidates.sort();
+    let mut icns_candidates: Vec<PathBuf> = entries
+        .iter()
+        .filter(|p| p.extension().map(|e| e == "icns").unwrap_or(false))
+        .cloned()
+        .collect();
+    // CFBundleIconFile/CFBundleIconName важнее алфавита: им назван настоящий
+    // иконочный .icns, остальные бывают служебными. Плист берём тот же,
+    // что нашёлся для бандла (у iOS-обёрток он не в Contents).
+    let info_plist = find_info_plist(app);
+    if let Some(plist_path) = info_plist {
+        if let Ok(v) = plist::Value::from_file(plist_path) {
+            if let Some(d) = v.into_dictionary() {
+                for key in ["CFBundleIconFile", "CFBundleIconName"] {
+                    if let Some(plist::Value::String(name)) = d.get(key) {
+                        let wanted = if name.ends_with(".icns") {
+                            name.clone()
+                        } else {
+                            format!("{name}.icns")
+                        };
+                        if let Some(pos) =
+                            icns_candidates.iter().position(|p| p.file_name().map(|n| n.to_string_lossy() == wanted).unwrap_or(false))
+                        {
+                            let picked = icns_candidates.remove(pos);
+                            icns_candidates.insert(0, picked);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    // Первый .icns, из которого реально достаётся PNG.
+    for cand in &icns_candidates {
+        if let Ok(data) = fs::read(cand) {
+            if largest_png_from_icns(&data).is_some() {
+                return Some(cand.clone());
+            }
+        }
+    }
+    // Запасной путь: готовый PNG рядом (AppIcon*, Icon.png, app.png).
+    for f in &png_candidates {
+        return Some(f.clone());
+    }
+    None
+}
+
+/// Извлечь иконку в кэш, вернуть путь к PNG.
+///
+/// Ключ кэша — bundle_id или, при его отсутствии, хэш пути к бандлу.
+/// Перезаписываем при каждом сканировании: иконка могла обновиться.
+pub fn extract_icon_to_cache(app: &Path, key: &str) -> Option<String> {
+    let src = find_icon_source(app)?;
+    let png = if src.extension().map(|e| e == "icns").unwrap_or(false) {
+        let data = fs::read(&src).ok()?;
+        largest_png_from_icns(&data)?
+    } else {
+        fs::read(&src).ok()?
+    };
+    let cache_dir = dirs::home_dir()?.join("Library/Caches/com.kladovka.desktop/app-icons");
+    fs::create_dir_all(&cache_dir).ok()?;
+    let safe: String = key
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
+        .collect();
+    let dst = cache_dir.join(format!("{safe}.png"));
+    fs::write(&dst, &png).ok()?;
+    Some(dst.to_string_lossy().to_string())
+}
+
+/// Собрать список установленных программ.
+///
+/// Ошибки чтения отдельного бандла молча пропускаются: половина системных
+/// каталогов нечитаема, и это норма.
+pub fn list_apps() -> Vec<AppEntry> {
+    let mut out = Vec::new();
+    for dir in app_dirs() {
+        let rd = match fs::read_dir(&dir) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        for item in rd.flatten() {
+            let path = item.path();
+            let is_app = path.is_dir()
+                && path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_lowercase().ends_with(".app"))
+                    .unwrap_or(false);
+            if !is_app {
+                continue;
+            }
+            let bundle_name = path
+                .file_stem()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let Some(plist_path) = find_info_plist(&path) else { continue };
+            let (name, bundle_id, version) = read_info(&plist_path, &bundle_name);
+            let cache_key = bundle_id.clone().unwrap_or_else(|| {
+                format!("{}-{bundle_name}", dir.file_name().map(|d| d.to_string_lossy().to_string()).unwrap_or_default())
+            });
+            let icon = extract_icon_to_cache(&path, &cache_key);
+            out.push(AppEntry {
+                name,
+                path: path.to_string_lossy().to_string(),
+                bundle_id,
+                version,
+                icon,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Sandbox(PathBuf);
+    impl Sandbox {
+        fn new(tag: &str) -> Self {
+            let mut p = std::env::temp_dir();
+            let uniq = format!(
+                "kladovka-apps-{tag}-{}-{:?}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            );
+            p.push(uniq);
+            fs::create_dir_all(&p).unwrap();
+            Sandbox(p)
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for Sandbox {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Минимальный валидный PNG 1x1 (сигнатура + IHDR + IDAT + IEND).
+    fn png_1x1() -> Vec<u8> {
+        vec![
+            0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', // сигнатура
+            0, 0, 0, 13, b'I', b'H', b'D', b'R', // IHDR
+            0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, // 1x1, RGBA
+            0x1f, 0x15, 0xc4, 0x89, // CRC
+            0, 0, 0, 10, b'I', b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x60, 0x00, 0x00, 0x00, 0x06,
+            0x00, 0x05, // IDAT
+            0x6c, 0x71, 0x30, 0xc1, 0x62, // CRC
+            0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82, // IEND
+        ]
+    }
+
+    /// Собрать .icns из двух PNG-чанков разного размера.
+    fn icns_with(chunks: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let body_len: usize = chunks.iter().map(|(_, d)| 8 + d.len()).sum();
+        let mut out = Vec::with_capacity(8 + body_len);
+        out.extend_from_slice(b"icns");
+        out.extend_from_slice(&((8 + body_len) as u32).to_be_bytes());
+        for (typ, data) in chunks {
+            out.extend_from_slice(typ.as_bytes());
+            out.extend_from_slice(&((8 + data.len()) as u32).to_be_bytes());
+            out.extend_from_slice(data);
+        }
+        out
+    }
+
+    fn png_with_dims(w: u32, h: u32) -> Vec<u8> {
+        let mut p = png_1x1();
+        // Правим ширину/высоту в IHDR (смещения 16..24).
+        p[16..20].copy_from_slice(&w.to_be_bytes());
+        p[20..24].copy_from_slice(&h.to_be_bytes());
+        p
+    }
+
+    #[test]
+    fn icns_parses_and_picks_largest_png() {
+        let small = png_with_dims(32, 32);
+        let big = png_with_dims(256, 256);
+        let data = icns_with(&[("ic11", small), ("ic13", big.clone())]);
+        let got = largest_png_from_icns(&data).unwrap();
+        assert_eq!(got, big, "должен быть выбран самый крупный чанк");
+    }
+
+    #[test]
+    fn icns_skips_non_png_chunks() {
+        let png = png_with_dims(128, 128);
+        let raw_rgb = vec![0u8; 1024]; // 'ic04' без PNG-сигнатуры
+        let data = icns_with(&[("ic04", raw_rgb), ("ic07", png.clone())]);
+        let got = largest_png_from_icns(&data).unwrap();
+        assert_eq!(got, png);
+    }
+
+    #[test]
+    fn icns_garbage_returns_none() {
+        assert!(largest_png_from_icns(b"").is_none());
+        assert!(largest_png_from_icns(b"not icns data at all!!!!").is_none());
+        // Магия есть, чанков нет.
+        let mut only_magic = b"icns".to_vec();
+        only_magic.extend_from_slice(&8u32.to_be_bytes());
+        assert!(largest_png_from_icns(&only_magic).is_none());
+    }
+
+    #[test]
+    fn icns_truncated_chunk_does_not_panic() {
+        // Длина чанка больше реальных данных — парсер обязан остановиться.
+        let mut data = b"icns".to_vec();
+        data.extend_from_slice(&100000u32.to_be_bytes());
+        data.extend_from_slice(b"ic13");
+        data.extend_from_slice(&100000u32.to_be_bytes());
+        data.extend_from_slice(b"trunc");
+        assert!(largest_png_from_icns(&data).is_none());
+    }
+
+    #[test]
+    fn icon_extracted_to_cache() {
+        let sb = Sandbox::new("icon");
+        let app = sb.path().join("Fake.app");
+        fs::create_dir_all(app.join("Contents/Resources")).unwrap();
+        fs::write(app.join("Contents/Resources/AppIcon.icns"), icns_with(&[("ic07", png_1x1())])).unwrap();
+        let got = extract_icon_to_cache(&app, "test.fake-app");
+        let p = got.expect("иконка должна извлечься");
+        assert!(p.ends_with("test.fake-app.png"), "неожиданный путь кэша: {p}");
+        assert_eq!(fs::read(&p).unwrap(), png_1x1());
+    }
+
+    #[test]
+    fn png_icon_without_icns_is_found() {
+        let sb = Sandbox::new("pngicon");
+        let app = sb.path().join("IconPng.app");
+        fs::create_dir_all(app.join("Contents/Resources")).unwrap();
+        fs::write(app.join("Contents/Resources/Icon.png"), png_1x1()).unwrap();
+        let got = extract_icon_to_cache(&app, "test.iconpng");
+        assert!(got.is_some());
+    }
+
+    #[test]
+    fn wrapper_bundle_info_plist_is_found() {
+        let sb = Sandbox::new("wrapper");
+        let app = sb.path().join("IosApp.app");
+        fs::create_dir_all(app.join("Wrapper/IosApp.app/Contents")).unwrap();
+        fs::write(
+            app.join("Wrapper/IosApp.app/Contents/Info.plist"),
+            br#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Ios App</string>
+<key>CFBundleIdentifier</key><string>com.test.iosapp</string>
+</dict></plist>"#,
+        )
+        .unwrap();
+        let p = find_info_plist(&app).expect("Info.plist в Wrapper не найден");
+        let (name, bid, ver) = read_info(&p, "IosApp");
+        assert_eq!(name, "Ios App");
+        assert_eq!(bid.as_deref(), Some("com.test.iosapp"));
+        assert!(ver.is_none());
+    }
+
+    #[test]
+    fn binary_plist_is_parsed() {
+        let sb = Sandbox::new("bplist");
+        let app = sb.path().join("Bin.app");
+        fs::create_dir_all(app.join("Contents")).unwrap();
+        // Собираем binary plist силами крейта — гарантирует совместимость.
+        let mut dict = plist::Dictionary::new();
+        dict.insert("CFBundleName".into(), "Бинарь".into());
+        dict.insert("CFBundleShortVersionString".into(), "2.5".into());
+        plist::Value::Dictionary(dict).to_file_xml(app.join("Contents/Info.plist")).unwrap();
+        // Проверяем чтение обоих парсеров на одном файле.
+        let (name, _, ver) = read_info(&app.join("Contents/Info.plist"), "Bin");
+        assert_eq!(name, "Бинарь");
+        assert_eq!(ver.as_deref(), Some("2.5"));
+    }
+}

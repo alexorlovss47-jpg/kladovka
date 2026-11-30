@@ -136,6 +136,89 @@ body,
   text-overflow: ellipsis;
 }
 
+/* ---------- программы ---------- */
+
+.side-title-btn {
+  padding: 0;
+}
+
+.side-collapse {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0 8px 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  text-align: left;
+}
+
+.side-collapse:hover {
+  color: var(--text);
+}
+
+.side-title-text {
+  flex: 1;
+}
+
+.side-count {
+  font-weight: 400;
+  opacity: 0.75;
+}
+
+.apps-filter {
+  width: 100%;
+  margin: 2px 0 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-3);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.apps-filter:focus {
+  border-color: var(--accent);
+}
+
+.apps-note {
+  padding: 4px 9px 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.apps-list {
+  max-height: 260px;
+  overflow-y: auto;
+  margin-bottom: 4px;
+}
+
+.app-item {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.app-ico {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+}
+
+.app-ico img {
+  border-radius: 4px;
+  display: block;
+}
+
 .main {
   position: relative;
   flex: 1;

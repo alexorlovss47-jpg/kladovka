@@ -27,6 +27,7 @@ libc = "0.2"
 trash = "5"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 tokio = { version = "1", features = ["process", "rt", "sync"] }
+plist = "1.10.5"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

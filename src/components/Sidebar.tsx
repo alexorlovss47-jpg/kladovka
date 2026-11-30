@@ -1,22 +1,44 @@
-/** Левая панель: места, диски, избранное. */
+/** Левая панель: места, программы, диски, избранное. */
 
+import { useState } from "react";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import type { Dict } from "../i18n";
 import { fmtSizeWith, placeLabel } from "../format";
-import type { DiskInfo, Favorite } from "../types";
+import type { AppEntry, DiskInfo, Favorite } from "../types";
+import { filterApps } from "../hooks/useApps";
 import { Icon } from "./Icon";
 
 type Props = {
   places: DiskInfo[];
   disks: DiskInfo[];
   favorites: Favorite[];
+  apps: AppEntry[] | null;
   currentPath: string | undefined;
   t: Dict;
   onGo: (path: string) => void;
   onRemoveFavorite: (path: string) => void;
+  onLaunchApp: (path: string) => void;
+  onRevealApp: (path: string) => void;
 };
 
-export function Sidebar({ places, disks, favorites, currentPath, t, onGo, onRemoveFavorite }: Props) {
+export function Sidebar({
+  places,
+  disks,
+  favorites,
+  apps,
+  currentPath,
+  t,
+  onGo,
+  onRemoveFavorite,
+  onLaunchApp,
+  onRevealApp,
+}: Props) {
   const fmtSize = fmtSizeWith(t);
+  const [appsOpen, setAppsOpen] = useState(false);
+  const [appQuery, setAppQuery] = useState("");
+
+  const shown = apps ? filterApps(apps, appQuery) : [];
+
   return (
     <aside className="sidebar">
       <div className="side-title">{t.places}</div>
@@ -52,6 +74,64 @@ export function Sidebar({ places, disks, favorites, currentPath, t, onGo, onRemo
             </button>
           ))}
         </>
+      )}
+
+      <div className="side-title side-title-btn" style={{ marginTop: 18 }}>
+        <button
+          className="side-collapse"
+          onClick={() => setAppsOpen((v) => !v)}
+          aria-expanded={appsOpen}
+        >
+          <Icon
+            name="chevron"
+            size={10}
+            style={{ transform: appsOpen ? "rotate(90deg)" : "none", transition: "transform 0.15s" }}
+          />
+          <span className="side-title-text">{t.appsSection}</span>
+          {apps !== null && <span className="side-count">{apps.length}</span>}
+        </button>
+      </div>
+      {appsOpen && (
+        <div className="apps-block">
+          <input
+            className="apps-filter"
+            placeholder={t.appsFilter}
+            value={appQuery}
+            onChange={(e) => setAppQuery(e.target.value)}
+          />
+          {apps === null ? (
+            <div className="apps-note">{t.loading}</div>
+          ) : shown.length === 0 ? (
+            <div className="apps-note">{appQuery.trim() ? t.appsNoMatch : t.appsEmpty}</div>
+          ) : (
+            <div className="apps-list">
+              {shown.map((a) => {
+                const url = a.icon ? convertFileSrc(a.icon) : null;
+                return (
+                  <button
+                    key={a.path}
+                    className="side-item app-item"
+                    onClick={() => onLaunchApp(a.path)}
+                    onContextMenu={(ev) => {
+                      ev.preventDefault();
+                      onRevealApp(a.path);
+                    }}
+                    title={`${a.name}${a.version ? ` — ${t.appsVersion} ${a.version}` : ""}\n${a.path}\n${t.appsReveal}: ${t.ctxHint}`}
+                  >
+                    <span className="side-ico app-ico">
+                      {url ? (
+                        <img src={url} alt="" width={16} height={16} />
+                      ) : (
+                        <Icon name="app" size={14} />
+                      )}
+                    </span>
+                    <span className="disk-name">{a.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
 
       <div className="side-title" style={{ marginTop: 18 }}>

@@ -6,10 +6,13 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tauri::{AppHandle, Emitter, Runtime, State, WebviewUrl, WebviewWindowBuilder};
 
+pub mod apps;
 pub mod ops;
 pub mod preview;
 pub mod search;
 pub mod extras;
+
+pub use apps::{list_apps, AppEntry};
 
 pub use ops::{Job, OpInfo, OpStatus, OpsState, Signal, MAX_CONCURRENT};
 
@@ -78,7 +81,16 @@ pub(crate) fn entry_from(path: &Path, meta_is_dir: bool) -> Option<Entry> {
         .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64);
-    let extension = if is_dir { None } else { path.extension().map(|e| e.to_string_lossy().to_lowercase()) };
+    let extension = if is_dir {
+        // Каталог — обычно без расширения, но .app-бандл осмысленный:
+        // даём фильтрам по расширению находить программы.
+        match path.extension().map(|e| e.to_string_lossy().to_lowercase()) {
+            Some(ext) if ext == "app" => Some(ext),
+            _ => None,
+        }
+    } else {
+        path.extension().map(|e| e.to_string_lossy().to_lowercase())
+    };
     Some(Entry {
         name: name.clone(),
         path: path.to_string_lossy().to_string(),
@@ -901,6 +913,13 @@ async fn search_tree(root: String, query: String, limit: usize) -> Result<Vec<En
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn list_apps_command() -> Vec<AppEntry> {
+    tokio::task::spawn_blocking(apps::list_apps)
+        .await
+        .unwrap_or_default()
+}
+
 /// Открыть файл системным приложением.
 #[tauri::command]
 async fn open_path(path: String) -> Result<(), String> {
@@ -1298,6 +1317,7 @@ pub fn run() {
             home_dir,
             special_dirs,
             disk_info,
+            list_apps_command,
             copy_paths,
             move_paths,
             list_ops,

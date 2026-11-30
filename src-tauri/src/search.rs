@@ -70,9 +70,16 @@ impl SearchFilter {
             return false;
         }
         if e.is_dir {
-            // Каталог не имеет расширения, поэтому фильтр по расширению
-            // логично исключает каталоги целиком.
-            return self.include_dirs && self.extension.is_none();
+            // Каталог обычно без расширения и фильтром отсекается, но
+            // .app-бандл имеет extension = "app" и проходит по совпадению.
+            if let Some(want) = &self.extension {
+                let want = want.trim_start_matches('.').to_ascii_lowercase();
+                match &e.extension {
+                    Some(actual) if actual.to_ascii_lowercase() == want => {}
+                    _ => return false,
+                }
+            }
+            return self.include_dirs;
         }
         if !self.include_files {
             return false;

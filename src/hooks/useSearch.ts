@@ -48,7 +48,7 @@ export function applyQuickFilter(
     if (f.kind === "dirs" && !e.is_dir) return false;
 
     if (ext) {
-      if (e.is_dir) return false;
+      // .app-бандлы — каталоги с extension "app": фильтр должен их пропускать.
       if ((e.extension ?? "").toLowerCase() !== ext) return false;
     }
 

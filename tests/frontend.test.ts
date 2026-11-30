@@ -11,9 +11,10 @@ import { eventToCombo, prettyCombo, conflictOf, DEFAULT_KEYS } from "../src/hook
 import { compareEntries, buildCrumbs, baseName, iconFor } from "../src/format.ts";
 import { fmtSizeWith } from "../src/format.ts";
 import { applyQuickFilter, isFilterActive, DEFAULT_QUICK } from "../src/hooks/useSearch.ts";
+import { filterApps } from "../src/hooks/useApps.ts";
 import { rangePaths } from "../src/selection.ts";
 import { dict } from "../src/i18n.ts";
-import type { ActionName, Entry } from "../src/types.ts";
+import type { ActionName, AppEntry, Entry } from "../src/types.ts";
 
 type Combo = {
   key: string;
@@ -409,4 +410,26 @@ test("диапазон выделения: от якоря до цели вкл�
 test("диапазон работает на путях, а не на именах", () => {
   const paths = ["/x/2", "/x/10", "/x/1"];
   assert.deepEqual(rangePaths(paths, "/x/2", "/x/1"), ["/x/2", "/x/10", "/x/1"]);
+});
+
+// ---------- программы (сайдбар) ----------
+
+test("фильтр программ: подстрока без учёта регистра, пустой запрос — всё", () => {
+  const apps: AppEntry[] = [
+    { name: "AmneziaVPN", path: "/Applications/AmneziaVPN.app", bundle_id: null, version: null, icon: null },
+    { name: "Кладовка", path: "/Applications/Kladovka.app", bundle_id: null, version: null, icon: null },
+    { name: "box drive", path: "/Applications/Box.app", bundle_id: null, version: null, icon: null },
+  ];
+  assert.equal(filterApps(apps, "").length, 3);
+  assert.equal(filterApps(apps, "  ").length, 3, "пробелы — не фильтр");
+  assert.deepEqual(filterApps(apps, "VPN").map((a) => a.name), ["AmneziaVPN"]);
+  assert.deepEqual(filterApps(apps, "клад").map((a) => a.name), ["Кладовка"]);
+  assert.deepEqual(filterApps(apps, "BOX").map((a) => a.name), ["box drive"]);
+  assert.deepEqual(filterApps(apps, "неттакого"), []);
+});
+
+test("в словарях есть ключи раздела программ", () => {
+  for (const k of ["appsSection", "appsFilter", "appsEmpty", "appsNoMatch", "appsVersion"]) {
+    assert.ok(k in dict.ru && k in dict.en, `нет ключа ${k}`);
+  }
 });
