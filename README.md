@@ -39,6 +39,7 @@ Finder is fine until you copy a hundred files and get a spinner with no percenta
 - **History** — back and forward, like a browser
 - **Breadcrumb path bar** — every segment is clickable
 - **Sidebar** — Places (Home, Documents, Downloads, Desktop, Pictures, Projects) plus every mounted volume
+- **Applications section** — collapsible list of all installed apps with real icons and versions; click to launch, right-click to reveal in Finder, with a name filter. `.app` bundles are also findable by the extension filter
 - **Favourites** — star any folder; right-click the star to remove it
 - **Disks and external drives** — all volumes from `/Volumes` with usage bars, free and total via `statvfs`
 - **Symlink resolution** — following a link lands you in the real folder
@@ -146,9 +147,9 @@ Everything below is remappable in Settings (`⌘,` → Keys).
 | Archives | the `zip` crate, Deflated, preserving permissions |
 | Theme and language | system settings with manual override |
 
-**Tests:** 132 Rust + 40 frontend. They cover the cases that used to cause data loss: symlinks, cycles, copying into itself, overwrite-on-create, and concurrent operations.
+**Tests:** 140 Rust + 42 frontend. They cover the cases that used to cause data loss: symlinks, cycles, copying into itself, overwrite-on-create, and concurrent operations, plus `.icns` parsing and the Applications scanner.
 
-**Rust commands:** `list_dir`, `copy_paths`, `move_paths`, `pause_op`, `resume_op`, `cancel_op`, `trash_paths`, `rename_path`, `create_dir`, `create_file`, `search_tree`, `advanced_search`, `largest_files`, `find_duplicates`, `create_archive`, `extract_archive`, `plan_rename`, `apply_rename`, `compare_dirs`, `folder_size`, `preview_info`, `read_text_preview`, `disk_info`, `open_path`, `reveal_path`, `new_window`.
+**Rust commands:** `list_dir`, `copy_paths`, `move_paths`, `pause_op`, `resume_op`, `cancel_op`, `trash_paths`, `rename_path`, `create_dir`, `create_file`, `search_tree`, `advanced_search`, `largest_files`, `find_duplicates`, `create_archive`, `extract_archive`, `plan_rename`, `apply_rename`, `compare_dirs`, `folder_size`, `preview_info`, `read_text_preview`, `disk_info`, `list_apps_command`, `open_path`, `reveal_path`, `new_window`.
 
 ## Install
 
@@ -200,6 +201,7 @@ src/                    React UI
   hooks/                panel state, operations, search
 src-tauri/src/
   lib.rs                file commands, copy routines
+  apps.rs               installed-app scan, Info.plist and .icns parsing
   ops.rs                operation queue, pause and cancel
   search.rs             search, duplicates, largest files
   extras.rs             archives, rename, comparison
