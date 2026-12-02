@@ -155,7 +155,7 @@ Everything below is remappable in Settings (`⌘,` → Keys).
 
 Grab the latest **DMG** from [Releases](https://github.com/alexorlovss47-jpg/kladovka/releases/latest), open it, and drag Kladovka into Applications.
 
-Requires macOS 10.13+ on Apple Silicon (arm64).
+Requires macOS 11 Big Sur or later on Apple Silicon (arm64). There is no Intel build yet; the app is not universal.
 
 > The build is ad-hoc signed, not notarized by Apple. On first launch macOS will block it — right-click the app → **Open** → **Open**, or run
 > `xattr -dr com.apple.quarantine /Applications/Kladovka.app`.
