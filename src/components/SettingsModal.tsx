@@ -16,6 +16,10 @@ type Props = {
   onSoundsChange: (v: SoundSettings) => void;
   onViewModeChange: (v: ViewMode) => void;
   onOpenKeymap?: () => void;
+  /** Проверка обновлений: текущая версия и результат последней проверки. */
+  appVersion?: string;
+  updateStatus?: string | null;
+  onCheckUpdates?: () => void;
   onClose: () => void;
 };
 
@@ -40,6 +44,9 @@ export function SettingsModal({
   onSoundsChange,
   onViewModeChange,
   onOpenKeymap,
+  appVersion,
+  updateStatus,
+  onCheckUpdates,
   onClose,
 }: Props) {
   const update = (next: SoundSettings) => {
@@ -53,6 +60,19 @@ export function SettingsModal({
       // unslop-anything-ignore clickable-div
       <div className="modal" onClick={(ev) => ev.stopPropagation()}>
         <div className="modal-title">{t.settings}</div>
+
+        {onCheckUpdates && (
+          <div className="set-row">
+            <span className="set-label">Kladovka {appVersion ?? ""}</span>
+            <div className="set-right">
+              {updateStatus && <span className="set-note">{updateStatus}</span>}
+              <button type="button" className="set-btn" onClick={onCheckUpdates}>
+                {t.checkUpdates}
+              </button>
+            </div>
+          </div>
+        )}
+
 
         <div className="set-row">
           <span className="set-label">{t.language}</span>

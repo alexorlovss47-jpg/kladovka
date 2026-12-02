@@ -166,8 +166,87 @@ async fn list_dir(path: String, show_hidden: bool) -> Result<DirListing, String>
     }
 }
 
+/// Сведения о новом релизе на GitHub.
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct UpdateInfo {
+    /// Версия последнего релиза без префикса `v` (например "0.1.8").
+    pub latest: String,
+    /// Страница релиза — куда вести пользователя за DMG.
+    pub url: String,
+    /// Название релиза как его написал человек.
+    pub title: String,
+    /// Версия запущенной сборки — для сравнения на стороне интерфейса.
+    pub current: String,
+}
+
+/// Сравнивает две версии вида "1.2.3". Возвращает true, если `a` новее `b`.
+/// Хвосты вроде "-beta.1" отбрасываются: для проверки обновлений нам хватает
+/// числовых компонент, а сортировать по строке нельзя ("0.1.10" < "0.1.9").
+pub fn is_newer(a: &str, b: &str) -> bool {
+    fn parts(v: &str) -> Vec<u64> {
+        v.trim_start_matches('v')
+            .split(|c: char| c == '.' || c == '-' || c == '+')
+            .take(3)
+            .map(|p| p.parse::<u64>().unwrap_or(0))
+            .collect()
+    }
+    let (mut x, mut y) = (parts(a), parts(b));
+    x.resize(3, 0);
+    y.resize(3, 0);
+    x > y
+}
+
+/// Достаёт "owner/repo" из ссылки на GitHub, чтобы не хардкодить её дважды.
+fn repo_slug() -> String {
+    env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://github.com/").to_string()
+}
+
+/// Последний опубликованный релиз: номер версии и страница загрузки.
+///
+/// Работает без токена (60 запросов в час на IP — для проверки при запуске
+/// с избытком) и без обновления самого приложения: пользователь скачивает DMG
+/// и ставит как обычно. Любая сетевая ошибка — это не ошибка приложения,
+/// поэтому наружу отдаётся текст, который можно показать как есть.
+#[tauri::command]
+async fn latest_release() -> Result<UpdateInfo, String> {
+    let url = format!("https://api.github.com/repos/{}/releases/latest", repo_slug());
+    let resp = tokio::task::spawn_blocking(move || {
+        ureq::get(&url)
+            .set("Accept", "application/vnd.github+json")
+            .set("User-Agent", concat!("Kladovka/", env!("CARGO_PKG_VERSION")))
+            .timeout(std::time::Duration::from_secs(8))
+            .call()
+    })
+    .await
+    .map_err(|e| format!("не дождался ответа: {e}"))?;
+
+    let body: serde_json::Value = match resp {
+        Ok(r) => {
+            let text = r.into_string().map_err(|e| format!("не прочитал ответ: {e}"))?;
+            serde_json::from_str(&text).map_err(|e| format!("не разобрал ответ: {e}"))?
+        }
+        Err(ureq::Error::Status(404, _)) => return Err("релизов пока нет".into()),
+        Err(ureq::Error::Status(code, _)) => return Err(format!("GitHub ответил {code}")),
+        Err(e) => return Err(format!("сеть недоступна: {e}")),
+    };
+
+    let tag = body.get("tag_name").and_then(|v| v.as_str()).unwrap_or_default();
+    let page = body.get("html_url").and_then(|v| v.as_str()).unwrap_or_default();
+    let title = body.get("name").and_then(|v| v.as_str()).unwrap_or_default();
+    if tag.is_empty() {
+        return Err("в ответе нет номера версии".into());
+    }
+    Ok(UpdateInfo {
+        latest: tag.trim_start_matches('v').to_string(),
+        url: page.to_string(),
+        title: title.to_string(),
+        current: env!("CARGO_PKG_VERSION").to_string(),
+    })
+}
+
 #[tauri::command]
 async fn home_dir() -> String {
+
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")).to_string_lossy().to_string()
 }
 
@@ -1314,6 +1393,7 @@ pub fn run() {
         .manage(OpsState::new())
         .invoke_handler(tauri::generate_handler![
             list_dir,
+            latest_release,
             home_dir,
             special_dirs,
             disk_info,
@@ -1671,4 +1751,27 @@ mod tests {
         assert_eq!(normalize(Path::new("/a/./b/../c")), PathBuf::from("/a/c"));
         assert_eq!(normalize(Path::new("/a/b")), PathBuf::from("/a/b"));
     }
+    #[test]
+    fn версия_сравнивается_по_компонентам_а_не_по_строке() {
+        assert!(is_newer("0.1.8", "0.1.7"));
+        assert!(is_newer("0.2.0", "0.1.9"));
+        assert!(is_newer("v0.1.10", "v0.1.9"), "10 новее 9, хотя строкой наоборот");
+        assert!(is_newer("1.0.0", "0.99.99"));
+        assert!(!is_newer("0.1.7", "0.1.7"));
+        assert!(!is_newer("0.1.6", "0.1.7"));
+        assert!(!is_newer("v0.1.9", "v0.1.10"));
+    }
+
+    #[test]
+    fn префикс_v_и_хвосты_не_мешают() {
+        assert!(is_newer("0.1.8-beta.1", "0.1.7"));
+        assert!(!is_newer("0.1.7+build5", "0.1.7"));
+        assert!(is_newer("v1.2.3", "v1.2"));
+    }
+
+    #[test]
+    fn slug_репозитория_без_схемы() {
+        assert_eq!(repo_slug(), "alexorlovss47-jpg/kladovka");
+    }
+
 }

@@ -4,6 +4,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { dict, resolveLang, type Lang, type Dict } from "./i18n";
 import { loadSoundSettings, playSound, type SoundSettings } from "./sounds";
 import { usePanels } from "./hooks/usePanels";
+import { useUpdateCheck } from "./hooks/useUpdateCheck";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { useFileOperations } from "./hooks/useFileOperations";
 import { useOperations } from "./hooks/useOperations";
 import { useFavorites, usePrefs } from "./hooks/useFavorites";
@@ -92,6 +94,7 @@ export default function App() {
   const keymap = useKeymap();
   const favs = useFavorites();
   const api = usePanels(prefs.showHidden, home);
+  const update = useUpdateCheck();
 
   // Активная панель и её срез.
   const activeId = api.activePanelId;
@@ -432,6 +435,14 @@ export default function App() {
       />
 
       <main className="main">
+        {update.show && update.available && (
+          <UpdateBanner
+            t={t}
+            info={update.available}
+            onDownload={() => void invoke("open_path", { path: update.available!.url }).catch(() => {})}
+            onDismiss={update.dismiss}
+          />
+        )}
         <div className="panes">
         {paneIds.map((pid) => {
           const { panel, tab, entries } = api.slice(pid);
@@ -728,6 +739,15 @@ export default function App() {
               setShowSettings(false);
               setShowKeymap(true);
             }}
+            appVersion={update.current ?? undefined}
+            updateStatus={
+              update.checking
+                ? t.checkingUpdates
+                : update.upToDate
+                  ? t.upToDate
+                  : null
+            }
+            onCheckUpdates={() => void update.check()}
             onClose={() => setShowSettings(false)}
           />
         )}

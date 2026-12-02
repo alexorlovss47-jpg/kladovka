@@ -310,6 +310,14 @@ const ru = {
     tb: "ТБ",
     // ошибки
     alreadyExists: "файл с таким именем уже есть",
+    // обновления
+    updateAvailable: "Доступна версия {v}",
+    updateDownload: "Скачать",
+    updateLater: "Позже",
+    checkUpdates: "Проверить обновления",
+    checkingUpdates: "Проверяю…",
+    upToDate: "У вас последняя версия",
+    updateCheckFailed: "Не удалось проверить обновления",
 };
 
 export type Dict = typeof ru;
@@ -613,6 +621,14 @@ const en: Dict = {
     gb: "GB",
     tb: "TB",
     alreadyExists: "a file with this name already exists",
+    // updates
+    updateAvailable: "Version {v} is available",
+    updateDownload: "Download",
+    updateLater: "Later",
+    checkUpdates: "Check for updates",
+    checkingUpdates: "Checking…",
+    upToDate: "You are up to date",
+    updateCheckFailed: "Could not check for updates",
 };
 
 export const dict: Record<Lang, Dict> = { ru, en };

@@ -14,6 +14,7 @@ import { applyQuickFilter, isFilterActive, DEFAULT_QUICK } from "../src/hooks/us
 import { filterApps } from "../src/hooks/useApps.ts";
 import { rangePaths } from "../src/selection.ts";
 import { dict } from "../src/i18n.ts";
+import { isNewer } from "../src/hooks/useUpdateCheck.ts";
 import type { ActionName, AppEntry, Entry } from "../src/types.ts";
 
 type Combo = {
@@ -453,4 +454,34 @@ test("значок Python — змея, Rust — краб", () => {
   assert.equal(tpl.find((t) => t.ext === "py")?.icon, "🐍");
   assert.equal(tpl.find((t) => t.ext === "rs")?.icon, "🦀");
   assert.equal(tpl.find((t) => t.ext === "html")?.icon, "🌐");
+});
+
+// ---------- проверка обновлений ----------
+
+test("версии сравниваются по числам, а не как строки", () => {
+  assert.equal(isNewer("0.1.10", "0.1.9"), true, "10 новее 9");
+  assert.equal(isNewer("0.1.9", "0.1.10"), false);
+  assert.equal(isNewer("v0.2.0", "0.1.9"), true);
+  assert.equal(isNewer("0.1.8", "0.1.8"), false, "равные версии — не обновление");
+  assert.equal(isNewer("1.0", "0.99.99"), true, "недостающие компоненты = 0");
+});
+
+test("хвосты версии не мешают сравнению", () => {
+  assert.equal(isNewer("0.1.8-beta.1", "0.1.7"), true);
+  assert.equal(isNewer("0.1.7+build5", "0.1.7"), false);
+});
+
+test("в словарях есть строки плашки обновления", () => {
+  for (const k of [
+    "updateAvailable",
+    "updateDownload",
+    "updateLater",
+    "checkUpdates",
+    "checkingUpdates",
+    "upToDate",
+  ] as const) {
+    assert.ok(k in dict.ru && k in dict.en, `нет ключа ${k}`);
+  }
+  assert.ok(dict.ru.updateAvailable.includes("{v}"), "шаблон версии на месте");
+  assert.ok(dict.en.updateAvailable.includes("{v}"));
 });
