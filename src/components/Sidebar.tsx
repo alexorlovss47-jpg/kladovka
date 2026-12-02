@@ -95,6 +95,7 @@ export function Sidebar({
         <div className="apps-block">
           <input
             className="apps-filter"
+            aria-label={t.appsFilter}
             placeholder={t.appsFilter}
             value={appQuery}
             onChange={(e) => setAppQuery(e.target.value)}

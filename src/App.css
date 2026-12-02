@@ -1016,6 +1016,16 @@ body,
 .list-head .th {
   cursor: pointer;
   border-radius: 4px;
+  /* заголовки-кнопки: сбрасываем браузерный вид, сохраняя поведение кнопки */
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: inherit;
+  color: var(--text-dim);
 }
 
 .list-head .th:hover {
@@ -1994,4 +2004,43 @@ body,
   color: var(--danger);
   font-size: 10.5px;
   flex: none;
+}
+
+/* ---------- доступность: видимый фокус для клавиатуры ---------- */
+/* outline:none выше снимает рамку, не давая замены. Возвращаем видимый
+   фокус только для keyboard-навигации (:focus-visible), чтобы мышь
+   его не показывала — как в системных приложениях macOS. */
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+button:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* У элементов, где рамка уже меняет цвет на фокусе, второй контур лишний. */
+.apps-filter:focus-visible,
+.search:focus-visible,
+.fb-input:focus-visible,
+.sd-input:focus-visible {
+  outline: none;
+}
+
+/* Уважаем системную настройку «уменьшить движение» (macOS: Доступность →
+   Дисплей → Уменьшить движение). Пульсация «записи клавиши» — единственная
+   анимация в интерфейсе, и она должна гаснуть вместе с остальным. */
+@media (prefers-reduced-motion: reduce) {
+  .keymap-key.listening {
+    animation: none;
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

@@ -27,6 +27,15 @@ export function TabStrip({ t, tabs, activeTabId, onSelect, onClose, onNew }: Pro
           key={tab.id}
           className={"tab" + (tab.id === activeTabId ? " active" : "")}
           onClick={() => onSelect(tab.id)}
+          onKeyDown={(ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              onSelect(tab.id);
+            }
+          }}
+          role="tab"
+          tabIndex={0}
+          aria-selected={tab.id === activeTabId}
           title={tab.listing?.path ?? ""}
         >
           <span className="tab-name">{tabLabel(tab)}</span>

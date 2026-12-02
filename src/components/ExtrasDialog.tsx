@@ -81,8 +81,9 @@ export function ExtrasDialog({ t, root, selection, onClose, onRefresh }: Props) 
               {t.archiveHint} · {t.renameSelected}: {selection.length}
             </p>
             <div className="sd-row">
-              <label className="sd-label">{t.archiveName}</label>
+              <label className="sd-label" htmlFor="ex-1">{t.archiveName}</label>
               <input
+                id="ex-1"
                 className="sd-input"
                 value={archiveName}
                 onChange={(e) => setArchiveName(e.target.value)}
@@ -113,8 +114,9 @@ export function ExtrasDialog({ t, root, selection, onClose, onRefresh }: Props) 
               {t.renameSelected}: {selection.length}
             </p>
             <div className="sd-row">
-              <label className="sd-label">{t.renamePattern}</label>
+              <label className="sd-label" htmlFor="ex-2">{t.renamePattern}</label>
               <input
+                id="ex-2"
                 className="sd-input"
                 value={pattern}
                 onChange={(e) => setPattern(e.target.value)}
@@ -122,8 +124,9 @@ export function ExtrasDialog({ t, root, selection, onClose, onRefresh }: Props) 
               />
             </div>
             <div className="sd-row">
-              <label className="sd-label">{t.renameStart}</label>
+              <label className="sd-label" htmlFor="ex-3">{t.renameStart}</label>
               <input
+                id="ex-3"
                 className="sd-num"
                 type="number"
                 min={0}
@@ -132,16 +135,18 @@ export function ExtrasDialog({ t, root, selection, onClose, onRefresh }: Props) 
               />
             </div>
             <div className="sd-row">
-              <label className="sd-label">{t.renameFilterName}</label>
+              <label className="sd-label" htmlFor="ex-4">{t.renameFilterName}</label>
               <input
+                id="ex-4"
                 className="sd-input"
                 value={nameFilter}
                 onChange={(e) => setNameFilter(e.target.value)}
               />
             </div>
             <div className="sd-row">
-              <label className="sd-label">{t.renameFilterExt}</label>
+              <label className="sd-label" htmlFor="ex-5">{t.renameFilterExt}</label>
               <input
+                id="ex-5"
                 className="sd-input"
                 value={extFilter}
                 onChange={(e) => setExtFilter(e.target.value)}
@@ -178,12 +183,13 @@ export function ExtrasDialog({ t, root, selection, onClose, onRefresh }: Props) 
         {mode === "compare" && (
           <>
             <div className="sd-row">
-              <label className="sd-label">{t.compareLeft}</label>
-              <input className="sd-input" value={root} readOnly />
+              <label className="sd-label" htmlFor="ex-6">{t.compareLeft}</label>
+              <input id="ex-6" className="sd-input" value={root} readOnly />
             </div>
             <div className="sd-row">
-              <label className="sd-label">{t.compareRight}</label>
+              <label className="sd-label" htmlFor="ex-7">{t.compareRight}</label>
               <input
+                id="ex-7"
                 className="sd-input"
                 value={other}
                 onChange={(e) => setOther(e.target.value)}

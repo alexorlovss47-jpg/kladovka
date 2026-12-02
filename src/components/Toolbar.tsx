@@ -114,6 +114,7 @@ export function Toolbar({
       <div className="search-wrap">
         <input
           className="search"
+          aria-label={t.searchPlaceholder}
           placeholder={t.searchPlaceholder}
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}

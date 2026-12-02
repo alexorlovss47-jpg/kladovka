@@ -143,31 +143,37 @@ export function FileList({
       {!isGrid && (
         <div className="list-head">
           <span style={{ width: 28 }} />
-          <span
+          <button
+            type="button"
             className={"th" + (sortKey === "name" ? " sorted" : "")}
             style={{ flex: 1 }}
             onClick={() => onSort("name")}
+            aria-sort={sortKey === "name" ? (sortDir === 1 ? "ascending" : "descending") : "none"}
           >
             {t.colName}
             {arrow("name")}
-          </span>
-          <span
+          </button>
+          <button
+            type="button"
             className={"th" + (sortKey === "size" ? " sorted" : "")}
             style={{ width: 110, textAlign: "right" }}
             onClick={() => onSort("size")}
+            aria-sort={sortKey === "size" ? (sortDir === 1 ? "ascending" : "descending") : "none"}
           >
             {t.colSize}
             {arrow("size")}
-          </span>
+          </button>
           {!isCompact && (
-            <span
+            <button
+              type="button"
               className={"th" + (sortKey === "date" ? " sorted" : "")}
               style={{ width: 150, textAlign: "right" }}
               onClick={() => onSort("date")}
+              aria-sort={sortKey === "date" ? (sortDir === 1 ? "ascending" : "descending") : "none"}
             >
               {t.colModified}
               {arrow("date")}
-            </span>
+            </button>
           )}
         </div>
       )}
