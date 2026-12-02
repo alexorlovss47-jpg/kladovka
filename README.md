@@ -155,7 +155,7 @@ Everything below is remappable in Settings (`⌘,` → Keys).
 
 Grab the latest **DMG** from [Releases](https://github.com/alexorlovss47-jpg/kladovka/releases/latest), open it, and drag Kladovka into Applications.
 
-Requires macOS 11 Big Sur or later on Apple Silicon (arm64). There is no Intel build yet; the app is not universal.
+Requires macOS 11 Big Sur or later. The download is a universal build: it runs natively on both Apple Silicon (arm64) and Intel (x86_64) Macs from one app.
 
 > The build is ad-hoc signed, not notarized by Apple. On first launch macOS will block it — right-click the app → **Open** → **Open**, or run
 > `xattr -dr com.apple.quarantine /Applications/Kladovka.app`.
@@ -189,7 +189,7 @@ Full check before committing (Rust + frontend + types):
 git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
-Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds on an Apple Silicon runner, re-signs the bundle, and publishes the DMG to GitHub Releases. It can also be run manually from the Actions tab.
+Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds a universal binary (arm64 + x86_64) on an Apple Silicon runner, re-signs the bundle, and publishes the DMG to GitHub Releases. It can also be run manually from the Actions tab.
 
 ## Project layout
 

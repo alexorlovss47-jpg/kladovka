@@ -25,9 +25,11 @@ permissions:
 
 jobs:
   build:
-    name: build (macOS arm64)
+    name: build (macOS universal)
     # macos-latest сейчас указывает на образ macos-26-arm64 (Apple Silicon).
     # Явные macos-14/13 на этом аккаунте не выделяются — проверено прогоном.
+    # Intel-срез кросс-компилируется с этого же раннера: все зависимости
+    # чистый Rust, ни одной C-библиотеки, поэтому x86_64 собирается без SDK.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -47,7 +49,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,x86_64-apple-darwin
 
       # Кеш cargo: без него каждый релиз компилирует ~250 крейтов с нуля.
       - name: cargo cache
@@ -75,7 +77,8 @@ jobs:
           releaseDraft: false
           prerelease: false
           # Без подписи Developer ID: ad-hoc подпись ставит сам tauri.
-          args: --target aarch64-apple-darwin
+          # universal-apple-darwin = один бандл с arm64 + x86_64 срезом.
+          args: --target universal-apple-darwin
 
       # Шаг подписи: tauri кладёт ad-hoc подпись с пустыми ресурсами,
       # из-за чего Gatekeeper ругается «code has no resources». Пересобираем
@@ -86,7 +89,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
-          APP="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Kladovka.app"
+          APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/Kladovka.app"
           test -d "$APP"
 
           codesign --force --deep --sign - --timestamp=none "$APP"
@@ -98,7 +101,7 @@ jobs:
 
           # Имя совпадает с тем, что залил tauri-action, поэтому --clobber
           # заменяет неподписанный DMG подписанным.
-          OUT="$RUNNER_TEMP/Kladovka_${TAG#v}_aarch64.dmg"
+          OUT="$RUNNER_TEMP/Kladovka_${TAG#v}_universal.dmg"
           hdiutil create -volname Kladovka -srcfolder "$STAGE" -ov -format UDZO "$OUT"
 
           gh release upload "$TAG" "$OUT" --clobber
