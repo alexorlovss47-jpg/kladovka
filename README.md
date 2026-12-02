@@ -1,8 +1,10 @@
 # Kladovka 🦝
 
-**A file manager for macOS that gets out of your way.**
+**A Finder alternative for macOS: a native file manager that shows real byte-level progress on every copy and move, lets you pause and resume any operation, and cancel mid-flight — no spinner with no percentage.**
 
-Tauri 2 + Rust + React. The app weighs ≈5.7 MB, runs natively, and never needs a terminal.
+Dual pane, tabs, multiple windows, breadcrumb paths, a duplicate finder, and safe delete to the macOS Trash.
+
+Written in Tauri 2 + Rust + React — about 13 MB as a universal build (Apple Silicon and Intel), no Electron, no terminal. Free and open source (MIT), light and dark themes, RU and EN.
 
 ## Why
 
