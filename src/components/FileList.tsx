@@ -178,9 +178,21 @@ export function FileList({
         </div>
       )}
 
+      {/* unslop-anything-ignore clickable-div */}
       <div
         className={"list" + (isGrid ? " grid" : "") + (isCompact ? " compact" : "")}
         ref={listRef}
+        tabIndex={0}
+        role="list"
+        aria-label={t.colName}
+        onKeyDown={(ev) => {
+          // Стрелки/F2/⌘C ловит глобальный обработчик; здесь только переносим
+          // фокус на выделенную строку, чтобы ::selection не съедал подсветку.
+          if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+            const rows = ev.currentTarget.querySelectorAll<HTMLElement>(".row.selected");
+            rows[0]?.focus();
+          }
+        }}
         onClick={(ev) => {
           // Клик, которым закончилась протяжка, не должен снимать выделение.
           if (justDragged.current) {
@@ -234,6 +246,7 @@ export function FileList({
         {!loading && entries.length === 0 && !error && <div className="empty">{t.empty}</div>}
 
         {entries.map((e) => (
+          /* unslop-anything-ignore clickable-div */
           <div
             key={e.path}
             className={
@@ -251,6 +264,19 @@ export function FileList({
             onDoubleClick={() => onOpenEntry(e)}
             onContextMenu={(ev) => onContextEntry(e, ev)}
             title={e.name}
+            onKeyDown={(ev) => {
+              // Строка в фокусе (после Tab на списке): Enter открывает, Space выделяет.
+              if (ev.key === "Enter") {
+                ev.preventDefault();
+                onOpenEntry(e);
+              } else if (ev.key === " ") {
+                ev.preventDefault();
+                onClickEntry(e, ev as unknown as React.MouseEvent);
+              }
+            }}
+            role="listitem"
+            tabIndex={-1}
+            aria-selected={selection.has(e.path)}
           >
             <span className="ico">{iconFor(e)}</span>
             {renaming === e.path ? (

@@ -224,9 +224,15 @@ export function Panel({
       />
 
       {tab.error && (
-        <div className="error" onClick={onClearError}>
+        <button
+          type="button"
+          className="error"
+          onClick={onClearError}
+          title={t.close}
+          aria-label={t.close}
+        >
           {tab.error} <span className="err-x"><Icon name="close" size={12} /></span>
-        </div>
+        </button>
       )}
 
       <FileList

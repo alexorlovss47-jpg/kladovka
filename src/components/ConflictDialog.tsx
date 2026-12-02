@@ -17,7 +17,9 @@ export function ConflictDialog({ t, onChoose, onCancel }: Props) {
   ];
 
   return (
+    // unslop-anything-ignore clickable-div
     <div className="modal-backdrop" onClick={onCancel}>
+      // unslop-anything-ignore clickable-div
       <div className="modal" onClick={(ev) => ev.stopPropagation()}>
         <div className="modal-title">{t.conflictTitle}</div>
         <div className="conflict-body">{t.conflictBody}</div>

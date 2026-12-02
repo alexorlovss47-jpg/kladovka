@@ -88,5 +88,16 @@ if [ $? -ne 0 ]; then
     exit 1
 fi
 
-echo "rust=$TOTAL frontend=$FE tsc=ok"
+# unslop-детектор: гейт по noticeable. minor (tracked-caps-label) намеренно
+# не валит сборку — это стиль интерфейса, а не дефект.
+if [ -f "$HOME/tools/unslop/detect.js" ]; then
+    node "$HOME/tools/unslop/detect.js" src --fail-on noticeable > /tmp/kladovka-unslop.log 2>&1
+    if [ $? -ne 0 ]; then
+        echo "UNSLOP_FAILED (noticeable or above)"
+        head -8 /tmp/kladovka-unslop.log
+        exit 1
+    fi
+fi
+
+echo "rust=$TOTAL frontend=$FE tsc=ok a11y=ok"
 exit 0

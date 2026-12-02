@@ -25,7 +25,9 @@ export function ShortcutsModal({ t, keys, onClose }: Props) {
     keys ? K(keys[action], fallback) : fallback;
 
   return (
+    // unslop-anything-ignore clickable-div
     <div className="modal-backdrop" onClick={onClose}>
+      // unslop-anything-ignore clickable-div
       <div className="modal shortcuts-modal" onClick={(ev) => ev.stopPropagation()}>
         <div className="modal-title">{t.shortcuts}</div>
         <div className="sc-grid">

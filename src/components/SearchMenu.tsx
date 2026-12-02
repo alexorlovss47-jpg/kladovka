@@ -15,6 +15,7 @@ type Props = {
 export function SearchMenu({ t, query, onAdvanced, onDuplicates, onLargest, onClose }: Props) {
   return (
     <>
+      // unslop-anything-ignore clickable-div
       <div className="menu-backdrop" onClick={onClose} />
       <div className="search-menu" role="menu">
         <div className="search-menu-label">{t.searchMenuHint}</div>

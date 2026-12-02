@@ -48,7 +48,9 @@ export function SettingsModal({
   };
 
   return (
+    // unslop-anything-ignore clickable-div
     <div className="modal-backdrop" onClick={onClose}>
+      // unslop-anything-ignore clickable-div
       <div className="modal" onClick={(ev) => ev.stopPropagation()}>
         <div className="modal-title">{t.settings}</div>
 

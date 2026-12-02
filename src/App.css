@@ -122,7 +122,7 @@ body,
 
 .disk-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--accent), #7a3cf5);
+  background: linear-gradient(90deg, var(--accent), #2f7fd0);
   border-radius: 3px;
   transition: width 0.3s;
 }
@@ -461,10 +461,16 @@ body,
   background: var(--error-bg);
   color: var(--error-text);
   font-size: 12px;
+  font-family: inherit;
+  text-align: left;
+  border: none;
   border-bottom: 1px solid var(--error-line);
+  width: 100%;
   cursor: pointer;
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 8px;
   user-select: text;
 }
 
@@ -520,7 +526,9 @@ body,
   background: var(--bg-2);
 }
 
-.row.selected {
+.row.selected,
+/* role="listitem" с aria-selected: браузер гасит подсветку нативным ::selection */
+.row[aria-selected="true"] {
   background: var(--accent-dim);
   color: #fff;
 }

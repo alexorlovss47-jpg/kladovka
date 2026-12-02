@@ -8,7 +8,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { eventToCombo, prettyCombo, conflictOf, DEFAULT_KEYS } from "../src/hooks/useKeymap.ts";
-import { compareEntries, buildCrumbs, baseName, iconFor } from "../src/format.ts";
+import { compareEntries, buildCrumbs, baseName, iconFor, fileTemplates } from "../src/format.ts";
 import { fmtSizeWith } from "../src/format.ts";
 import { applyQuickFilter, isFilterActive, DEFAULT_QUICK } from "../src/hooks/useSearch.ts";
 import { filterApps } from "../src/hooks/useApps.ts";
@@ -432,4 +432,25 @@ test("в словарях есть ключи раздела программ", 
   for (const k of ["appsSection", "appsFilter", "appsEmpty", "appsNoMatch", "appsVersion"]) {
     assert.ok(k in dict.ru && k in dict.en, `нет ключа ${k}`);
   }
+});
+
+// ---------- меню «+»: иконки шаблонов ----------
+
+test("в меню создания файла у каждого шаблона свой значок, а не общий", () => {
+  for (const lang of ["ru", "en"] as const) {
+    const tpl = fileTemplates(dict[lang]);
+    assert.equal(tpl.length, 10, "десять шаблонов в меню");
+    for (const t of tpl) {
+      assert.ok(t.icon && t.icon.length > 0, `${t.ext}: пустой значок`);
+    }
+    const icons = tpl.map((t) => t.icon);
+    assert.equal(new Set(icons).size, icons.length, "значки не должны повторяться");
+  }
+});
+
+test("значок Python — змея, Rust — краб", () => {
+  const tpl = fileTemplates(dict.ru);
+  assert.equal(tpl.find((t) => t.ext === "py")?.icon, "🐍");
+  assert.equal(tpl.find((t) => t.ext === "rs")?.icon, "🦀");
+  assert.equal(tpl.find((t) => t.ext === "html")?.icon, "🌐");
 });

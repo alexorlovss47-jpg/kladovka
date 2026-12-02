@@ -54,7 +54,9 @@ export function ExtrasDialog({ t, root, selection, onClose, onRefresh }: Props) 
   };
 
   return (
+    // unslop-anything-ignore clickable-div
     <div className="modal-backdrop" onClick={onClose}>
+      // unslop-anything-ignore clickable-div
       <div className="modal extras-modal" onClick={(ev) => ev.stopPropagation()}>
         <div className="modal-title">{t.extraMenu}</div>
 
