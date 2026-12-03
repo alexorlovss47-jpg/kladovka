@@ -1,5 +1,7 @@
 # Kladovka 🦝
 
+> **⚠️ Read this before downloading.** The app is ad-hoc signed, not notarized by Apple (notarization needs a paid Apple Developer account). macOS will refuse to open it on first launch. To run it: right-click **Kladovka** → **Open** → **Open** again — or run `xattr -dr com.apple.quarantine /Applications/Kladovka.app` in Terminal. If you see "Kladovka is damaged and can't be opened", this is the same thing: the app is fine, Gatekeeper is just blocking an unsigned build. That command fixes it.
+
 **A Finder alternative for macOS: a native file manager that shows real byte-level progress on every copy and move, lets you pause and resume any operation, and cancel mid-flight — no spinner with no percentage.**
 
 Dual pane, tabs, multiple windows, breadcrumb paths, a duplicate finder, and safe delete to the macOS Trash.
@@ -155,12 +157,11 @@ Everything below is remappable in Settings (`⌘,` → Keys).
 
 ## Install
 
+> **⚠️ "Kladovka is damaged and can't be opened" is not a broken download.** The build is ad-hoc signed, not notarized by Apple, so Gatekeeper blocks it. Right-click **Kladovka** → **Open** → **Open**, or run `xattr -dr com.apple.quarantine /Applications/Kladovka.app`.
+
 Grab the latest **DMG** from [Releases](https://github.com/alexorlovss47-jpg/kladovka/releases/latest), open it, and drag Kladovka into Applications.
 
 Requires macOS 11 Big Sur or later. The download is a universal build: it runs natively on both Apple Silicon (arm64) and Intel (x86_64) Macs from one app.
-
-> The build is ad-hoc signed, not notarized by Apple. On first launch macOS will block it — right-click the app → **Open** → **Open**, or run
-> `xattr -dr com.apple.quarantine /Applications/Kladovka.app`.
 
 ## Build from source
 
