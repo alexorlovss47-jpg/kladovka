@@ -157,9 +157,19 @@ Everything below is remappable in Settings (`⌘,` → Keys).
 
 ## Install
 
-> **⚠️ "Kladovka is damaged and can't be opened" is not a broken download.** The build is ad-hoc signed, not notarized by Apple, so Gatekeeper blocks it. Right-click **Kladovka** → **Open** → **Open**, or run `xattr -dr com.apple.quarantine /Applications/Kladovka.app`.
+### Homebrew (recommended)
+
+```bash
+brew install --cask alexorlovss47-jpg/kladovka/kladovka
+```
+
+One command, and the app opens with no Gatekeeper prompt — Homebrew clears the quarantine flag during install.
+
+### DMG
 
 Grab the latest **DMG** from [Releases](https://github.com/alexorlovss47-jpg/kladovka/releases/latest), open it, and drag Kladovka into Applications.
+
+> **⚠️ "Kladovka is damaged and can't be opened" is not a broken download.** The build is ad-hoc signed, not notarized by Apple, so Gatekeeper blocks a hand-installed copy. Right-click **Kladovka** → **Open** → **Open**, or run `xattr -dr com.apple.quarantine /Applications/Kladovka.app`. (Installing via Homebrew above skips this entirely.)
 
 Requires macOS 11 Big Sur or later. The download is a universal build: it runs natively on both Apple Silicon (arm64) and Intel (x86_64) Macs from one app.
 
