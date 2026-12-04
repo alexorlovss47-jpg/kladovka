@@ -433,10 +433,16 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, state: &OpsState, job: Job) {
                     last_file = current.to_string();
                     files_done2.fetch_add(1, Ordering::Relaxed);
                 }
+                // Счётчики в infos обновляем на КАЖДОЙ записи блока: это
+                // локальный мьютекс, а не IPC — дешевле, чем кажется. Старый
+                // троттлинг здесь же прятал done на 150 мс, из-за чего
+                // list_ops и ETA отставали, а отмена «почти готового» была
+                // практически неуловима. Событие наружу по-прежнему раз в
+                // EMIT_INTERVAL — вебвуип не любит поток сообщений.
+                let files = files_done2.load(Ordering::Relaxed);
+                update_progress(state2, id, done, total, current, files, started);
                 if last_emit.elapsed() >= EMIT_INTERVAL {
                     last_emit = Instant::now();
-                    let files = files_done2.load(Ordering::Relaxed);
-                    update_progress(state2, id, done, total, current, files, started);
                     emit_progress(app2, id, &kind2, done, total, current);
                 }
                 Ok(())
