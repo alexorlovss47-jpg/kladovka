@@ -1,8 +1,8 @@
 # Kladovka 🦝
 
-> **⚠️ Read this before downloading.** The app is ad-hoc signed, not notarized by Apple (notarization needs a paid Apple Developer account). macOS will refuse to open it on first launch. To run it: right-click **Kladovka** → **Open** → **Open** again — or run `xattr -dr com.apple.quarantine /Applications/Kladovka.app` in Terminal. If you see "Kladovka is damaged and can't be opened", this is the same thing: the app is fine, Gatekeeper is just blocking an unsigned build. That command fixes it.
-
 **A Finder alternative for macOS: a native file manager that shows real byte-level progress on every copy and move, lets you pause and resume any operation, and cancel mid-flight — no spinner with no percentage.**
+
+**Easiest install (no Gatekeeper prompt):** `brew tap alexorlovss47-jpg/kladovka && brew install --cask kladovka`. Installing from the DMG instead needs one extra step on first launch — see [Install](#install) below.
 
 Dual pane, tabs, multiple windows, breadcrumb paths, a duplicate finder, and safe delete to the macOS Trash.
 
@@ -157,21 +157,30 @@ Everything below is remappable in Settings (`⌘,` → Keys).
 
 ## Install
 
-### Homebrew (recommended)
+### Option 1: Homebrew (easiest, no Gatekeeper warning)
 
 ```bash
-brew install --cask alexorlovss47-jpg/kladovka/kladovka
+brew tap alexorlovss47-jpg/kladovka
+brew install --cask kladovka
 ```
 
-One command, and the app opens with no Gatekeeper prompt — Homebrew clears the quarantine flag during install.
+Homebrew clears the quarantine flag automatically — the app opens immediately with no warnings.
 
-### DMG
+### Option 2: Download DMG manually
 
-Grab the latest **DMG** from [Releases](https://github.com/alexorlovss47-jpg/kladovka/releases/latest), open it, and drag Kladovka into Applications.
+1. Grab the latest **DMG** from [Releases](https://github.com/alexorlovss47-jpg/kladovka/releases/latest)
+2. Open the DMG and drag **Kladovka** into your **Applications** folder
+3. Launch it for the first time:
+   - **Right-click** Kladovka in Applications → **Open** → confirm by clicking **Open** again
+   - macOS will show a warning about an unidentified developer — this is expected for unsigned apps
 
-> **⚠️ "Kladovka is damaged and can't be opened" is not a broken download.** The build is ad-hoc signed, not notarized by Apple, so Gatekeeper blocks a hand-installed copy. Right-click **Kladovka** → **Open** → **Open**, or run `xattr -dr com.apple.quarantine /Applications/Kladovka.app`. (Installing via Homebrew above skips this entirely.)
+If you see **"Kladovka is damaged and can't be opened"** after dragging it to Applications, that's Gatekeeper blocking the unsigned build, not a broken download. Either:
+- Right-click → Open (as above), or
+- Run in Terminal: `xattr -dr com.apple.quarantine /Applications/Kladovka.app`
 
-Requires macOS 11 Big Sur or later. The download is a universal build: it runs natively on both Apple Silicon (arm64) and Intel (x86_64) Macs from one app.
+**Why this happens:** The app is ad-hoc signed but not notarized by Apple (notarization requires a paid Developer ID account). Once you approve it once, it launches normally every time.
+
+Requires macOS 11 Big Sur or later. Universal build: runs natively on both Apple Silicon (arm64) and Intel (x86_64).
 
 ## Build from source
 
