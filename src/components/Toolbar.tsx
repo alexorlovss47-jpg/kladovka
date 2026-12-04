@@ -142,7 +142,7 @@ export function Toolbar({
         </button>
         {newMenu && (
           <>
-            // unslop-anything-ignore clickable-div
+            {/* unslop-anything-ignore clickable-div */}
             <div className="menu-backdrop" onClick={onToggleNewMenu} />
             <div className="menu">
               <button className="menu-item" onClick={onNewFolder}>

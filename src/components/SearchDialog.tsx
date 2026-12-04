@@ -91,7 +91,7 @@ export function SearchDialog({
   return (
     // unslop-anything-ignore clickable-div
     <div className="modal-backdrop" onClick={onClose}>
-      // unslop-anything-ignore clickable-div
+      {/* unslop-anything-ignore clickable-div */}
       <div className="modal search-modal" onClick={(ev) => ev.stopPropagation()}>
         <div className="modal-title">{t.searchTitle}</div>
         <div className="sd-root" title={root}>

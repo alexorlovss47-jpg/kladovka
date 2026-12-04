@@ -15,7 +15,7 @@ export function CreateDialog({ t, dialog, onChange, onCommit, onCancel }: Props)
   return (
     // unslop-anything-ignore clickable-div
     <div className="modal-backdrop" onClick={onCancel}>
-      // unslop-anything-ignore clickable-div
+      {/* unslop-anything-ignore clickable-div */}
       <div className="modal" onClick={(ev) => ev.stopPropagation()}>
         <div className="modal-title">{dialog.kind === "dir" ? t.newFolderTitle : t.newFileTitle}</div>
         <input

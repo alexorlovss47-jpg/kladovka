@@ -23,7 +23,7 @@ export function OnboardingModal({ t, onClose }: Props) {
   return (
     // unslop-anything-ignore clickable-div
     <div className="modal-backdrop" onClick={onClose}>
-      // unslop-anything-ignore clickable-div
+      {/* unslop-anything-ignore clickable-div */}
       <div className="modal onboarding-modal" onClick={(ev) => ev.stopPropagation()}>
         <div className="modal-title">{t.onboardingTitle}</div>
         <div className="onboarding-intro">{t.onboardingIntro}</div>
