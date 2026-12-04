@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { compareEntries } from "../format";
 import { rangePaths } from "../selection";
+import { loadSession, saveSession } from "../session";
 import type { DirListing, Entry, PanelState, SortDir, SortKey, TabState } from "../types";
 
 /** Кэш сортировки: один и тот же список не сортируется на каждой перерисовке. */
@@ -51,12 +52,15 @@ function makeTab(path?: string): TabState {
 }
 
 export function usePanels(showHidden: boolean, home: string | null) {
+  // Прошлая сессия (вкладки, пути, сортировка, выделение) — при первом рендере.
   const [panels, setPanels] = useState<PanelState[]>(() => {
+    const restored = loadSession(localStorage);
+    if (restored.length) return restored;
     const t = makeTab();
     return [{ id: "p1", tabs: [t], activeTabId: t.id }];
   });
   const [activePanelId, setActivePanelId] = useState("p1");
-  const [dualPane, setDualPane] = useState(false);
+  const [dualPane, setDualPane] = useState(() => panels.length > 1);
 
   const homeRef = useRef<string | null>(home);
   const loadedRef = useRef(new Set<string>());
@@ -86,8 +90,11 @@ export function usePanels(showHidden: boolean, home: string | null) {
         const res = await invoke<DirListing>("list_dir", { path, showHidden });
         if (loadSeq.current.get(tabId) !== request) return null;
         patchTab(panelId, tabId, (t) => {
-          // Обновление той же папки сохраняет выделение.
-          const same = t.listing?.path === res.path;
+          // Обновление той же папки сохраняет выделение. На восстановлении
+          // сессии listing ещё null — «та же папка» = текущая позиция истории.
+          const same =
+            t.listing?.path === res.path ||
+            (t.listing === null && t.histIdx >= 0 && t.history[t.histIdx] === res.path);
           const present = new Set(res.entries.map((e) => e.path));
           const last = t.history[t.history.length - 1];
           const push = pushHistory && last !== res.path;
@@ -99,7 +106,8 @@ export function usePanels(showHidden: boolean, home: string | null) {
             loading: false,
             searchResults: null,
             query: "",
-            selection: new Set<string>(same ? [...t.selection].filter((p) => present.has(p)) : []),
+            // Выделение живёт только по файлам, которые реально есть.
+            selection: new Set([...t.selection].filter((p) => present.has(p))),
             anchor: same && t.anchor && present.has(t.anchor) ? t.anchor : null,
             history,
             histIdx: push ? history.length - 1 : Math.max(0, t.histIdx),
@@ -122,12 +130,23 @@ export function usePanels(showHidden: boolean, home: string | null) {
       for (const t of p.tabs) {
         if (!t.listing && !t.loading && !loadedRef.current.has(t.id)) {
           loadedRef.current.add(t.id);
-          void load(p.id, t.id, t.history[0] ?? home, t.history.length === 0);
+          // Восстановленная сессия: открываем текущую позицию истории,
+          // а не history[0] — иначе после перезапуска уедешь назад.
+          const target = t.histIdx >= 0 ? t.history[t.histIdx] : undefined;
+          void load(p.id, t.id, target ?? t.history[0] ?? home, t.history.length === 0);
         }
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [home, panels]);
+
+  // ---------- автосохранение сессии ----------
+  // Каждое изменение дерева панелей (навигация, вкладки, сортировка,
+  // выделение) уходит в localStorage. Листинги при этом не сериализуются —
+  // см. session.ts, поэтому частые записи дёшевы.
+  useEffect(() => {
+    saveSession(localStorage, panels);
+  }, [panels]);
 
   // Смена фильтра скрытых: перечитать открытые вкладки.
   useEffect(() => {

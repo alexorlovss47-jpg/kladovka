@@ -1390,6 +1390,7 @@ static WINDOW_SEQ: AtomicU64 = AtomicU64::new(1);
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(OpsState::new())
         .invoke_handler(tauri::generate_handler![
             list_dir,
