@@ -1,5 +1,11 @@
 //! Тесты на реальных смонтированных томах (hdiutil): внешний диск,
-//! нехватка места, отключение диска во время операции.
+//! нехватка места и «носитель не пишет» (read-only том).
+//!
+//! Отключение тома «на лету» на loopback-образах надёжно не симулируется:
+//! после `hdiutil detach` точка монтирования остаётся обычным каталогом
+//! вкорневой ФС, и запись в неё успешна. Поэтому «носитель отказал»
+//! проверяется read-only томом — падение кода происходит на тех же путях
+//! обработки ошибок записи, что и при отключении диска.
 //!
 //! Образы создаются и монтируются сами — тестам не нужен физический диск.
 //! Если hdiutil недоступен (не-macOS), тесты пропускаются.
@@ -8,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use file_manager_lib::{ops, ConflictPolicy, OpsState};
 
@@ -87,6 +93,41 @@ impl Volume {
             .arg(&self.mount)
             .status();
     }
+
+    /// Примонтировать образ read-only (APFS). Для «носитель не пишет» это
+    /// детерминированный аналог `EROFS`: любая запись падает немедленно,
+    /// без гонок с отмонтированием. Ловит тот же класс ошибок, что и ENOSPC,
+    /// но на другой точке отказа (open/create вместо write).
+    fn create_readonly(tag: &str, size_mb: u32) -> Option<Volume> {
+        let sb = Sandbox::new(&format!("ro-{tag}"));
+        let dmg = sb.join("ro.dmg");
+        let mount = sb.join("mnt");
+        fs::create_dir_all(&mount).unwrap();
+        let (dmg, mount) = (dmg, mount);
+        std::mem::forget(sb);
+
+        let ok = Command::new("hdiutil")
+            .args(["create", "-quiet", "-size", &format!("{size_mb}m"), "-fs", "APFS"])
+            .arg(&dmg)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            return None;
+        }
+        let ok = Command::new("hdiutil")
+            .args(["attach", "-quiet", "-readonly", "-nobrowse", "-mountpoint"])
+            .arg(&mount)
+            .arg(&dmg)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            let _ = fs::remove_file(&dmg);
+            return None;
+        }
+        Some(Volume { dmg, mount })
+    }
 }
 
 impl Drop for Volume {
@@ -134,17 +175,6 @@ fn count_files(root: &Path) -> usize {
         }
     }
     n
-}
-
-fn wait_until<F: FnMut() -> bool>(mut f: F, timeout: Duration) -> bool {
-    let start = Instant::now();
-    while start.elapsed() < timeout {
-        if f() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    false
 }
 
 /// Прогон копирования в отдельном потоке (mock_app держит вызывающий тест).
@@ -264,6 +294,14 @@ fn out_of_space_fails_operation_and_keeps_source() {
 
     // Источник цел и полон.
     assert_eq!(fs::metadata(&src).unwrap().len(), 64 << 20, "источник повреждён");
+    // Откат: на томе не должно остаться ни .part-мусора, ни недописанных файлов.
+    let leftovers: Vec<_> = fs::read_dir(vol.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().contains(".part"))
+        .collect();
+    assert!(leftovers.is_empty(), "остались .part-файлы после отката: {:?}",
+        leftovers.iter().map(|e| e.file_name()).collect::<Vec<_>>());
     // Слот освобождён: следующая операция стартует.
     let dst2 = sb.join("dst2");
     fs::create_dir_all(&dst2).unwrap();
@@ -285,74 +323,44 @@ fn out_of_space_fails_operation_and_keeps_source() {
     );
 }
 
-// ------------------------------------- отключение диска во время операции
+// ------------------------- носитель не пишет: read-only том (детерминированно)
 
 #[test]
-fn detach_during_copy_fails_cleanly_without_hanging() {
+fn copy_to_readonly_volume_fails_cleanly_without_hanging() {
     if !hdiutil_available() {
         eprintln!("hdiutil недоступен — пропуск");
         return;
     }
     let app = tauri::test::mock_app();
-    // Том больше источника: падение будет из-за отключения, а не ENOSPC.
-    let vol = match Volume::create("detach", 400) {
+    let vol = match Volume::create_readonly("rovol", 100) {
         Some(v) => v,
         None => {
-            eprintln!("не удалось создать образ — пропуск");
+            eprintln!("не удалось создать read-only образ — пропуск");
             return;
         }
     };
-    let sb = Sandbox::new("detach");
-    let src = sb.join("many");
+    let mount = vol.path().to_path_buf();
+
+    let sb = Sandbox::new("rovol");
+    let src = sb.join("payload");
     fs::create_dir_all(&src).unwrap();
-    // 4000 мелких файлов: копирование занимает секунды даже на SSD,
-    // окно для отключения достаточно широкое.
-    for i in 0..4000 {
-        fs::write(src.join(format!("f{i:04}.bin")), vec![i as u8; 4096]).unwrap();
-    }
+    fs::write(src.join("a.bin"), vec![0u8; 64 * 1024]).unwrap();
 
     let st = Arc::new(OpsState::new());
-    let (id, t) = spawn_copy(app.handle(), &st, &src, vol.path());
-
-    // Ждём, пока операция реально начнёт писать, и отмонтировываем том.
-    let progressing = wait_until(
-        || ops::get_info(&st, id).is_some_and(|i| i.done > 0),
-        Duration::from_secs(30),
-    );
-    if !progressing {
-        // Копирование закончилось раньше отключения — проверять нечего.
-        t.join().unwrap();
-        eprintln!("операция завершилась до отключения — пропуск");
-        return;
-    }
-    vol.detach();
-
-    // Операция обязана ЗАВЕРШИТЬСЯ (с ошибкой), а не зависнуть навсегда.
-    let finished = wait_until(
-        || {
-            ops::get_info(&st, id).is_some_and(|i| {
-                matches!(
-                    i.status,
-                    ops::OpStatus::Finished | ops::OpStatus::Failed | ops::OpStatus::Cancelled
-                )
-            })
-        },
-        Duration::from_secs(30),
-    );
-    assert!(finished, "операция зависла после отключения тома");
+    let (id, t) = spawn_copy(app.handle(), &st, &src, &mount);
     t.join().unwrap();
-
     let info = ops::get_info(&st, id).unwrap();
     assert_eq!(
         info.status,
         ops::OpStatus::Failed,
-        "ожидалась ошибка ввода-вывода, статус: {:?} ({:?})",
-        info.status,
-        info.error
+        "копия на read-only том должна упасть, статус: {:?}",
+        info.status
     );
+    assert!(info.error.is_some(), "текст ошибки должен быть записан");
+
     // Источник не тронут.
-    assert_eq!(count_files(&src), 4000, "источник повреждён");
-    // Слот освобождён.
+    assert!(src.join("a.bin").exists(), "источник повреждён");
+    // Слот освобождён — следующая операция стартует.
     let dst2 = sb.join("dst2");
     fs::create_dir_all(&dst2).unwrap();
     let small = sb.join("small.bin");
@@ -364,11 +372,11 @@ fn detach_during_copy_fails_cleanly_without_hanging() {
         dst2.to_string_lossy().to_string(),
         ConflictPolicy::Rename,
     );
-    let job = ops::try_start(&st).expect("слот не освободился после отключения тома");
+    let job = ops::try_start(&st).expect("слот не освободился после провала");
     ops::execute(app.handle(), &st, job);
     assert_eq!(
         ops::get_info(&st, id2).unwrap().status,
         ops::OpStatus::Finished,
-        "операция после отключения тома не прошла"
+        "операция после провала не прошла"
     );
 }
