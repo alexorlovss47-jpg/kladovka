@@ -14,6 +14,7 @@ import { applyQuickFilter, isFilterActive, DEFAULT_QUICK } from "../src/hooks/us
 import { filterApps } from "../src/hooks/useApps.ts";
 import { rangePaths } from "../src/selection.ts";
 import { dict } from "../src/i18n.ts";
+import { shouldShowOnboarding, dismissOnboarding, ONBOARDING_KEY } from "../src/onboarding.ts";
 import { isNewer } from "../src/hooks/useUpdateCheck.ts";
 import type { ActionName, AppEntry, Entry } from "../src/types.ts";
 

@@ -2150,3 +2150,54 @@ button:focus-visible,
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------- онбординг при первом запуске ---------- */
+
+.onboarding-modal {
+  width: min(420px, calc(100vw - 40px));
+}
+
+.onboarding-intro {
+  margin-bottom: 14px;
+  color: var(--text-dim);
+  line-height: 1.4;
+}
+
+.onboarding-keys {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.onboarding-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  line-height: 1.35;
+}
+
+.onboarding-row kbd {
+  min-width: 56px;
+  padding: 3px 6px;
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text);
+  text-align: center;
+}
+
+.onboarding-note {
+  margin-top: 8px;
+  color: var(--text-dim);
+}
+
+.onboarding-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--accent);
+}

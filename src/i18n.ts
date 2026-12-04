@@ -318,6 +318,14 @@ const ru = {
     checkingUpdates: "Проверяю…",
     upToDate: "У вас последняя версия",
     updateCheckFailed: "Не удалось проверить обновления",
+    onboardingTitle: "Быстрый старт",
+    onboardingIntro: "Всё важное для первых минут работы:",
+    onboardingF6: "Переключить панель",
+    onboardingSpace: "Быстрый просмотр выбранного файла",
+    onboardingCmdF: "Поиск по текущей папке",
+    onboardingQueue: "Очередь операций показывает прогресс копирования и перемещения",
+    onboardingShortcuts: "Полный список сочетаний клавиш — в справке «?»",
+    onboardingGotIt: "Понятно",
 };
 
 export type Dict = typeof ru;
@@ -629,6 +637,14 @@ const en: Dict = {
     checkingUpdates: "Checking…",
     upToDate: "You are up to date",
     updateCheckFailed: "Could not check for updates",
+    onboardingTitle: "Quick start",
+    onboardingIntro: "Everything you need for the first few minutes:",
+    onboardingF6: "Switch between panels",
+    onboardingSpace: "Quick preview of the selected file",
+    onboardingCmdF: "Search the current folder",
+    onboardingQueue: "The operations queue shows copy and move progress",
+    onboardingShortcuts: "See the full keyboard shortcut list in Help (?)",
+    onboardingGotIt: "Got it",
 };
 
 export const dict: Record<Lang, Dict> = { ru, en };

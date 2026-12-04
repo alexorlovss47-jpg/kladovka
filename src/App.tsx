@@ -32,6 +32,8 @@ import { ContextMenu, type MenuTarget } from "./components/ContextMenu";
 import { PreviewPane } from "./components/PreviewPane";
 import { SearchDialog } from "./components/SearchDialog";
 import { ExtrasDialog } from "./components/ExtrasDialog";
+import { OnboardingModal } from "./components/OnboardingModal";
+import { shouldShowOnboarding, dismissOnboarding } from "./onboarding";
 import type {
   ActionName,
   ClipboardState,
@@ -69,6 +71,11 @@ export default function App() {
   const [newMenuPane, setNewMenuPane] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(() => shouldShowOnboarding(localStorage));
+  const closeOnboarding = useCallback(() => {
+    dismissOnboarding(localStorage);
+    setShowOnboarding(false);
+  }, []);
   const [showKeymap, setShowKeymap] = useState(false);
   const [dropActive, setDropActive] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -317,6 +324,7 @@ export default function App() {
         showSettings ||
         showShortcuts ||
         showKeymap ||
+        showOnboarding ||
         searchOpen ||
         extrasOpen ||
         !!ops.conflict ||
@@ -333,6 +341,7 @@ export default function App() {
           setExtrasOpen(false);
           ops.setConflict(null);
           ops.setDialog(null);
+          if (showOnboarding) closeOnboarding();
         }
         return;
       }
@@ -390,6 +399,8 @@ export default function App() {
     showSettings,
     showShortcuts,
     showKeymap,
+    showOnboarding,
+    closeOnboarding,
     searchOpen,
     extrasOpen,
     ops,
@@ -705,6 +716,10 @@ export default function App() {
 
         {showShortcuts && (
           <ShortcutsModal t={t} keys={keymap.keys} onClose={() => setShowShortcuts(false)} />
+        )}
+
+        {showOnboarding && (
+          <OnboardingModal t={t} onClose={closeOnboarding} />
         )}
 
         {showKeymap && (
