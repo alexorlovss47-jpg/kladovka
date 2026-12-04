@@ -312,7 +312,9 @@ const ru = {
     alreadyExists: "файл с таким именем уже есть",
     // обновления
     updateAvailable: "Доступна версия {v}",
-    updateDownload: "Скачать",
+    updateCurrentLabel: "текущая {v}",
+    updateDownload: "Скачать обновление",
+    updateRestartHint: "Скачайте DMG, установите и перезапустите приложение.",
     updateLater: "Позже",
     checkUpdates: "Проверить обновления",
     checkingUpdates: "Проверяю…",
@@ -631,7 +633,9 @@ const en: Dict = {
     alreadyExists: "a file with this name already exists",
     // updates
     updateAvailable: "Version {v} is available",
-    updateDownload: "Download",
+    updateCurrentLabel: "current {v}",
+    updateDownload: "Download update",
+    updateRestartHint: "Download the DMG, install it, and restart the app.",
     updateLater: "Later",
     checkUpdates: "Check for updates",
     checkingUpdates: "Checking…",

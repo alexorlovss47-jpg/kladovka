@@ -508,6 +508,24 @@ body,
   white-space: nowrap;
 }
 
+.update-current {
+  opacity: 0.75;
+  font-size: 11.5px;
+}
+
+.update-restart-hint {
+  flex: none;
+  font-size: 11.5px;
+  opacity: 0.85;
+  margin-left: -4px;
+}
+
+@media (max-width: 620px) {
+  .update-restart-hint {
+    display: none;
+  }
+}
+
 .update-go {
   flex: none;
   border: 1px solid rgba(255, 255, 255, 0.55);
