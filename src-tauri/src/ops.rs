@@ -476,10 +476,29 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, state: &OpsState, job: Job) {
         }
         if final_err.is_none() && kind == "move" {
             // Исходники удаляем только после того, как всё скопировано.
+            // Не `?`: если часть источников уже удалена, «откат» копии в
+            // назначении уничтожил бы единственную оставшуюся копию данных.
+            // Копии оставляем как есть, удаляем всё, что удаляется, и явно
+            // сообщаем, какие источники не удалось убрать.
+            let mut undeleted: Vec<String> = Vec::new();
             for src in copied {
-                let meta = fs::symlink_metadata(src).map_err(|e| e.to_string())?;
-                let removed = if meta.is_dir() { fs::remove_dir_all(src) } else { fs::remove_file(src) };
-                removed.map_err(|e| format!("{}: {}", src.display(), e))?;
+                let removed = match fs::symlink_metadata(&src) {
+                    Ok(meta) if meta.is_dir() => fs::remove_dir_all(&src),
+                    Ok(_) => fs::remove_file(&src),
+                    Err(_) => continue, // источник уже исчез — не ошибка
+                };
+                if let Err(e) = removed {
+                    undeleted.push(format!("{}: {}", src.display(), e));
+                }
+            }
+            if !undeleted.is_empty() {
+                // Скопировано целиком, но не дочищено. Отдельный отчёт, чтобы
+                // пользователь не думал, что данные потеряны.
+                final_err = Some(format!(
+                    "файлы скопированы, но не удалось удалить {} источник(ов): {}",
+                    undeleted.len(),
+                    undeleted.join("; ")
+                ));
             }
         }
         match final_err {
