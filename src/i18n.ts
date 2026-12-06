@@ -57,6 +57,7 @@ const ru = {
     moving: "Перемещение",
     // диалоги
     cancel: "Отмена",
+    done: "Готово",
     create2: "Создать",
     newFolderTitle: "Новая папка",
     newFileTitle: "Новый файл",
@@ -396,6 +397,7 @@ const en: Dict = {
     copying: "Copying",
     moving: "Moving",
     cancel: "Cancel",
+    done: "Done",
     create2: "Create",
     newFolderTitle: "New folder",
     newFileTitle: "New file",

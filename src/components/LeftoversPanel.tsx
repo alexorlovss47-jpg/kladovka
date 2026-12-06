@@ -11,9 +11,11 @@ type Props = {
   onTrash: (paths: string[]) => void;
   busy: boolean;
   onClose?: () => void;
+  /** После успешного удаления программы закрывающая кнопка — «Готово», не «Отмена». */
+  completed?: boolean;
 };
 
-export function LeftoversPanel({ t, leftovers, onTrash, busy, onClose }: Props) {
+export function LeftoversPanel({ t, leftovers, onTrash, busy, onClose, completed = false }: Props) {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const fmt = useMemo(() => fmtSizeWith(t), [t]);
 
@@ -33,7 +35,7 @@ export function LeftoversPanel({ t, leftovers, onTrash, busy, onClose }: Props) 
         {onClose && (
           <div className="modal-actions">
             <button className="act" onClick={onClose} disabled={busy}>
-              {t.cancel}
+              {completed ? t.done : t.cancel}
             </button>
           </div>
         )}

@@ -87,7 +87,14 @@ export function UninstallDialog({
             </button>
           </div>
         )}
-        <LeftoversPanel t={t} leftovers={leftovers} onTrash={onTrashLeftovers} busy={busy} onClose={onCancel} />
+        <LeftoversPanel
+          t={t}
+          leftovers={leftovers}
+          onTrash={onTrashLeftovers}
+          busy={busy}
+          onClose={onCancel}
+          completed={done}
+        />
       </div>
     </div>
   );
