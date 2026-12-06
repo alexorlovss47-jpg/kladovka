@@ -71,7 +71,7 @@ export default function App() {
   const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
   const [menu, setMenu] = useState<MenuState>(null);
   const [newMenuPane, setNewMenuPane] = useState<string | null>(null);
-  const [uninstall, setUninstall] = useState<{ app: AppEntry; error: string | null; busy: boolean } | null>(null);
+  const [uninstall, setUninstall] = useState<{ app: AppEntry; error: string | null; busy: boolean; done: boolean } | null>(null);
   const [leftovers, setLeftovers] = useState<LeftoverEntry[] | null>(null);
 
   // Скан хвостов при открытии диалога удаления (этап 2.1).
@@ -104,8 +104,19 @@ export default function App() {
     setUninstall((u) => (u ? { ...u, busy: true } : u));
     try {
       await invoke("uninstall_app", { path: uninstall.app.path, bundleId: uninstall.app.bundle_id });
-      setUninstall(null);
+      // Диалог НЕ закрываем: пересканируем хвосты, чтобы их можно было
+      // убрать в том же окне (раньше после программы хвосты «висели»).
+      setUninstall((u) => (u ? { ...u, busy: false, done: true, error: null } : u));
       reloadApps();
+      const bid = uninstall.app.bundle_id;
+      if (bid) {
+        try {
+          const fresh = await invoke<LeftoverEntry[]>("find_app_leftovers", { bundleId: bid });
+          setLeftovers(fresh);
+        } catch {
+          /* скан не критичен — список останется как был */
+        }
+      }
     } catch (err) {
       const msg = String(err);
       setUninstall((u) => (u ? { ...u, busy: false, error: msg } : u));
@@ -504,7 +515,7 @@ export default function App() {
         onRemoveFavorite={favs.removeFavorite}
         onLaunchApp={(path) => invoke("open_path", { path }).catch(() => {})}
         onRevealApp={(path) => invoke("reveal_path", { path }).catch(() => {})}
-        onUninstallApp={(app) => setUninstall({ app, error: null, busy: false })}
+        onUninstallApp={(app) => setUninstall({ app, error: null, busy: false, done: false })}
       />
 
       <main className="main">
@@ -857,6 +868,7 @@ export default function App() {
             app={uninstall.app}
             error={uninstall.error}
             busy={uninstall.busy}
+            done={uninstall.done}
             leftovers={leftovers}
             onConfirm={() => void confirmUninstall()}
             onCancel={() => setUninstall(null)}

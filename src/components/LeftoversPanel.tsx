@@ -10,9 +10,10 @@ type Props = {
   leftovers: LeftoverEntry[] | null;
   onTrash: (paths: string[]) => void;
   busy: boolean;
+  onClose?: () => void;
 };
 
-export function LeftoversPanel({ t, leftovers, onTrash, busy }: Props) {
+export function LeftoversPanel({ t, leftovers, onTrash, busy, onClose }: Props) {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const fmt = useMemo(() => fmtSizeWith(t), [t]);
 
@@ -26,7 +27,18 @@ export function LeftoversPanel({ t, leftovers, onTrash, busy }: Props) {
     return <div className="conflict-body">{t.leftoversLoading}</div>;
   }
   if (leftovers.length === 0) {
-    return <div className="conflict-body">{t.leftoversNone}</div>;
+    return (
+      <div>
+        <div className="conflict-body">{t.leftoversNone}</div>
+        {onClose && (
+          <div className="modal-actions">
+            <button className="act" onClick={onClose} disabled={busy}>
+              {t.cancel}
+            </button>
+          </div>
+        )}
+      </div>
+    );
   }
   const toggle = (path: string) =>
     setChecked((prev) => {
