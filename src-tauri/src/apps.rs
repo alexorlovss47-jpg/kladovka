@@ -422,6 +422,68 @@ pub fn leftover_path_allowed(path: &Path, bundle_id: Option<&str>) -> bool {
     path.starts_with(&lib) && path != lib && path.file_name().is_some()
 }
 
+/// Путь безопасен для привилегированного перемещения (Этап 2.2).
+///
+/// Абсолютный путь, без `..` и без управляющих символов, строго под
+/// /Applications, ~/Applications или ~/Library/<что-то>. Это гейт перед
+/// admin-fallback: в shell-команду попадает только то, что прошло здесь.
+pub fn privileged_path_safe(path: &Path) -> bool {
+    if !path.is_absolute() {
+        return false;
+    }
+    for c in path.components() {
+        use std::path::Component;
+        match c {
+            Component::ParentDir => return false,
+            Component::Normal(n) => {
+                let s = n.to_string_lossy();
+                if s.chars().any(|ch| ch.is_control() || ch == '\n' || ch == '\r') {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    let s = path.to_string_lossy();
+    if s.contains('\'') || s.contains('\n') || s.contains('\r') {
+        return false;
+    }
+    if let Some(home) = dirs::home_dir() {
+        let apps = home.join("Applications");
+        if path.starts_with(&apps) && path != apps {
+            return true;
+        }
+        let lib = home.join("Library");
+        if path.starts_with(&lib) && path != lib {
+            return true;
+        }
+    }
+    let sys_apps = Path::new("/Applications");
+    path.starts_with(sys_apps) && path != sys_apps
+}
+
+/// Экранирование пути для одинарной кавычки в shell (POSIX).
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// AppleScript для привилегированного перемещения в Корзину (Этап 2.2).
+///
+/// Текст собирается ТОЛЬКО из путей, прошедших `privileged_path_safe`,
+/// каждый — через `shell_quote`. Перемещение в Корзину пользователя
+/// (`~/.Trash`), а не `rm`: восстановимо.
+pub fn privileged_trash_script(paths: &[PathBuf]) -> String {
+    let targets = paths
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let quoted = shell_quote(&targets);
+    format!(
+        "do shell script \"mkdir -p ~/.Trash && mv -f {quoted} ~/.Trash/\" with administrator privileges"
+    )
+}
+
 /// Собрать список установленных программ.
 ///
 /// Ошибки чтения отдельного бандла молча пропускаются: половина системных
@@ -738,6 +800,30 @@ mod tests {
         assert!(!leftover_path_allowed(&good, Some(KLADOVKA_BUNDLE_ID)));
         let lib = home.join("Library");
         assert!(!leftover_path_allowed(&lib, Some("com.example.myapp")));
+    }
+
+    #[test]
+    fn privileged_path_safe_gates() {
+        let home = dirs::home_dir().expect("нет домашней папки");
+        assert!(privileged_path_safe(&home.join("Applications/Foo.app")));
+        assert!(privileged_path_safe(&home.join("Library/Caches/com.example.app")));
+        assert!(privileged_path_safe(Path::new("/Applications/Foo.app")));
+        // Относительные, чужие и родительские — нельзя.
+        assert!(!privileged_path_safe(Path::new("relative/Foo.app")));
+        assert!(!privileged_path_safe(Path::new("/etc/passwd")));
+        assert!(!privileged_path_safe(&home.join("Applications/../etc/passwd")));
+        assert!(!privileged_path_safe(Path::new("/Applications")));
+        // Кавычка в имени не проходит гейт вообще — shell_quote не понадобится.
+        assert!(!privileged_path_safe(Path::new("/Applications/O'Brien.app")));
+    }
+
+    #[test]
+    fn privileged_trash_script_quotes_paths() {
+        let paths = vec![PathBuf::from("/Applications/My App.app")];
+        let script = privileged_trash_script(&paths);
+        assert!(script.contains("with administrator privileges"));
+        assert!(script.contains("'/Applications/My App.app'"), "script: {script}");
+        assert!(script.contains("~/.Trash"), "script: {script}");
     }
 
     #[test]

@@ -28,6 +28,7 @@ export function UninstallDialog({
   onTrashLeftovers,
 }: Props) {
   const denied = !!error && /permission|недостаточно прав/i.test(error);
+  const needsAdmin = app.path.startsWith("/Applications/");
   return (
     // unslop-anything-ignore clickable-div
     <div className="modal-backdrop" onClick={busy ? undefined : onCancel}>
@@ -37,6 +38,7 @@ export function UninstallDialog({
         <div className="conflict-body">
           {t.uninstallBody.replace("{name}", `«${app.name}»`)}
         </div>
+        {needsAdmin && !error && <div className="conflict-warn">{t.uninstallAdminHint}</div>}
         {error && (
           <div className="conflict-warn">
             {denied ? t.uninstallDeniedHint : error}

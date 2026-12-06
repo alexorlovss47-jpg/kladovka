@@ -1019,16 +1019,16 @@ async fn reveal_path(path: String) -> Result<(), String> {
 ///
 /// Проверяем, что это бандл из /Applications или ~/Applications и не сама
 /// Кладовка, затем идём через тот же нативный путь, что и файлы: NSFileManager,
-/// восстановимо из Корзины. При отказе ФС (root-owned бандл, пользователь без
-/// прав админа) возвращаем честную ошибку — привилегированный fallback здесь
-/// не делаем намеренно: это работа Этапа 2.
+/// восстановимо из Корзины. При отказе ФС (root-owned бандл) — Этап 2.2:
+/// привилегированный fallback через системный запрос пароля.
 #[tauri::command]
 async fn uninstall_app(path: String, bundle_id: Option<String>) -> Result<(), String> {
     let p = expand(&path);
     if let Some(reason) = apps::deletion_blocker(&p, bundle_id.as_deref()) {
         return Err(reason);
     }
-    tokio::task::spawn_blocking(move || {
+    let p2 = p.clone();
+    let res = tokio::task::spawn_blocking(move || {
         #[allow(unused_mut)]
         let mut ctx = trash::TrashContext::default();
         #[cfg(target_os = "macos")]
@@ -1036,11 +1036,51 @@ async fn uninstall_app(path: String, bundle_id: Option<String>) -> Result<(), St
             use trash::macos::{DeleteMethod, TrashContextExtMacos};
             ctx.set_delete_method(DeleteMethod::NsFileManager);
         }
-        ctx.delete_all(std::slice::from_ref(&p))
+        ctx.delete_all(std::slice::from_ref(&p2))
             .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    match res {
+        Ok(()) => Ok(()),
+        Err(e) if is_permission_error(&e) => privileged_trash(&[p]).await,
+        Err(e) => Err(e),
+    }
+}
+
+/// Привилегированное перемещение в Корзину (Этап 2.2).
+///
+/// Системный диалог пароля, затем `mv` в ~/.Trash. Каждый путь проходит
+/// `privileged_path_safe` ДО построения скрипта; расхождение имён или
+/// кавычки в пути режут операцию целиком.
+async fn privileged_trash(paths: &[PathBuf]) -> Result<(), String> {
+    for p in paths {
+        if !apps::privileged_path_safe(p) {
+            return Err(format!("путь не прошёл проверку безопасности: {}", p.display()));
+        }
+    }
+    let script = apps::privileged_trash_script(paths);
+    let out = tokio::process::Command::new("osascript")
+        .arg("-e")
+        .arg(&script)
+        .output()
+        .await
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(if err.is_empty() {
+            "привилегированный перенос в Корзину не удался".into()
+        } else {
+            err
+        })
+    }
+}
+
+fn is_permission_error(e: &str) -> bool {
+    let s = e.to_lowercase();
+    s.contains("permission") || s.contains("operation not permitted") || s.contains("denied")
 }
 
 /// Найти хвосты программы по bundle_id (Этап 2.1, только поиск).
@@ -1058,6 +1098,8 @@ async fn find_app_leftovers(bundle_id: String) -> Result<Vec<apps::LeftoverEntry
 ///
 /// Каждый путь перепроверяется: строго под ~/Library и не сама Кладовка.
 /// Чужие пути в списке отклоняются целиком — никаких частичных операций.
+/// При отказе по правам — тот же привилегированный fallback, что и у
+/// программы (Этап 2.2), с тем же гейтом путей.
 #[tauri::command]
 async fn trash_leftovers(paths: Vec<String>, bundle_id: Option<String>) -> Result<(), String> {
     let expanded: Vec<PathBuf> = paths.iter().map(|p| expand(p)).collect();
@@ -1066,7 +1108,8 @@ async fn trash_leftovers(paths: Vec<String>, bundle_id: Option<String>) -> Resul
             return Err(format!("путь вне ~/Library: {}", p.display()));
         }
     }
-    tokio::task::spawn_blocking(move || {
+    let expanded2 = expanded.clone();
+    let res = tokio::task::spawn_blocking(move || {
         #[allow(unused_mut)]
         let mut ctx = trash::TrashContext::default();
         #[cfg(target_os = "macos")]
@@ -1074,10 +1117,15 @@ async fn trash_leftovers(paths: Vec<String>, bundle_id: Option<String>) -> Resul
             use trash::macos::{DeleteMethod, TrashContextExtMacos};
             ctx.set_delete_method(DeleteMethod::NsFileManager);
         }
-        ctx.delete_all(&expanded).map_err(|e| e.to_string())
+        ctx.delete_all(&expanded2).map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    match res {
+        Ok(()) => Ok(()),
+        Err(e) if is_permission_error(&e) => privileged_trash(&expanded).await,
+        Err(e) => Err(e),
+    }
 }
 
 // ---------- дополнительные возможности (Этап 6) ----------
