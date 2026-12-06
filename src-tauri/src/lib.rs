@@ -1096,6 +1096,25 @@ fn is_protected_container_path(path: &Path) -> bool {
     s.contains("/Library/Containers/") || s.contains("/Library/Group Containers/")
 }
 
+/// Классифицировать один неуспешный путь для возврата фронту.
+///
+/// Контейнеры containermanagerd могут отказать не только «Operation not
+/// permitted», но и permission-текстом NSFileManager (нормальный EACCES/513):
+/// тогда путь уходит в привилегированную ветку, и одна неудачная root-`mv`
+/// также должна вернуться как protected, а не generic failed. SwiftServer —
+/// живая регрессия 06.12.2026: три контейнера остались, но предупреждения
+/// не было, потому что privileged-ветка складывала их только в failed.
+fn classify_failed_path(outcome: &mut RemovalOutcome, path: &Path) {
+    let rendered = path.to_string_lossy().into_owned();
+    if is_protected_container_path(path) {
+        if !outcome.protected_paths.contains(&rendered) {
+            outcome.protected_paths.push(rendered);
+        }
+    } else if !outcome.failed.contains(&rendered) {
+        outcome.failed.push(rendered);
+    }
+}
+
 /// Групповое удаление программы и отмеченных хвостов ОДНИМ заходом.
 ///
 /// Именно здесь раньше было два admin-диалога: `uninstall_app` и
@@ -1155,11 +1174,11 @@ async fn remove_app_group(
                 // без парольного и без Finder-цикла. Администратор не поможет.
                 // Прочие не-permission отказы остаются failed.
                 if is_protected_container_path(p) {
-                    outcome.protected_paths.push(p.to_string_lossy().into_owned());
+                    classify_failed_path(&mut outcome, p);
                     // error НЕ ставим: фронт покажет отдельное предупреждение
                     // про защищённые контейнеры, а не сырой EPERM следом.
                 } else {
-                    outcome.failed.push(p.to_string_lossy().into_owned());
+                    classify_failed_path(&mut outcome, p);
                     if outcome.error.is_none() {
                         outcome.error = Some(e);
                     }
@@ -1171,19 +1190,40 @@ async fn remove_app_group(
         match privileged_trash(&needs_privileged).await {
             Ok(group) => {
                 outcome.removed.extend(group.removed);
-                outcome.failed.extend(group.failed);
+                // Привилегированная ветка тоже обязана различать failed
+                // и protected: FAILED от root-`mv` по контейнеру — protected.
+                let mut privileged_failed = Vec::new();
+                let mut privileged_protected = Vec::new();
+                for rendered in &group.failed {
+                    let candidate = Path::new(rendered);
+                    if is_protected_container_path(candidate) {
+                        privileged_protected.push(rendered.clone());
+                    } else {
+                        privileged_failed.push(rendered.clone());
+                    }
+                }
+                outcome.failed.extend(privileged_failed);
+                outcome.protected_paths.extend(privileged_protected);
                 outcome.protected_paths.extend(group.protected_paths);
-                if outcome.error.is_none() {
+                // Не даём generic-ошибке привилегированного прохода скрыть
+                // отдельное protected-предупреждение, если реальных failed нет.
+                let has_real_failure = outcome.failed.iter().any(|failed| {
+                    !outcome.protected_paths.iter().any(|p| p == failed)
+                });
+                if outcome.error.is_none() && has_real_failure {
                     outcome.error = group.error;
                 }
             }
             Err(e) => {
-                outcome.failed.extend(
-                    needs_privileged
-                        .iter()
-                        .map(|p| p.to_string_lossy().into_owned()),
-                );
-                outcome.error.get_or_insert(e);
+                for p in &needs_privileged {
+                    classify_failed_path(&mut outcome, p);
+                }
+                // Если ВСЕ пути ушли в protected, generic-ошибка не нужна:
+                // фронт покажет отдельное предупреждение. Иначе сохраняем
+                // исходный текст привилегированного отказа.
+                if !outcome.failed.is_empty() {
+                    outcome.error.get_or_insert(e);
+                }
             }
         }
     }
@@ -1242,7 +1282,10 @@ async fn privileged_trash(paths: &[PathBuf]) -> Result<RemovalOutcome, String> {
     for line in stderr.lines() {
         let line = line.trim();
         if let Some(path) = line.strip_prefix("FAILED ") {
-            outcome.failed.push(path.to_string());
+            // Root-`mv` по containermanagerd-контейнеру всё равно получает
+            // EPERM. Такой путь должен вернуться как protected: иначе фронт
+            // покажет generic partial/error вместо явного предупреждения.
+            classify_failed_path(&mut outcome, Path::new(path));
         }
     }
     // osascript может вернуть ненулевой статус из-за отменённого диалога или
@@ -2099,6 +2142,43 @@ mod tests {
         assert!(outcome.failed.is_empty());
         assert!(outcome.protected_paths.is_empty());
         assert!(outcome.error.is_none());
+    }
+
+    #[test]
+    fn classify_failed_path_ставит_swiftserver_в_protected_а_прочие_в_failed() {
+        // Живая регрессия 06.12.2026: SwiftServer оставил три контейнера,
+        // но привилегированная ветка складывала FAILED только в failed,
+        // поэтому фронт не показывал protected-предупреждение.
+        let home = std::env::var("HOME").unwrap_or_default();
+        let mut outcome = empty_removal_outcome();
+        for path in [
+            format!("{home}/Library/Containers/com.gitswift.SwiftServer"),
+            format!("{home}/Library/Containers/com.gitswift.SwiftServer.widget"),
+            format!("{home}/Library/Group Containers/group.com.gitswift.SwiftServer"),
+            format!("{home}/Library/Caches/com.example.app"),
+        ] {
+            classify_failed_path(&mut outcome, Path::new(&path));
+        }
+
+        assert_eq!(outcome.protected_paths.len(), 3);
+        assert!(outcome
+            .protected_paths
+            .iter()
+            .all(|p| p.contains("SwiftServer")));
+        assert_eq!(outcome.failed.len(), 1);
+        assert!(outcome.failed[0].contains("/Library/Caches/"));
+    }
+
+    #[test]
+    fn classify_failed_path_не_дублирует_один_путь() {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let path = PathBuf::from(format!(
+            "{home}/Library/Containers/com.gitswift.SwiftServer"
+        ));
+        let mut outcome = empty_removal_outcome();
+        classify_failed_path(&mut outcome, &path);
+        classify_failed_path(&mut outcome, &path);
+        assert_eq!(outcome.protected_paths.len(), 1);
     }
 
     #[test]
