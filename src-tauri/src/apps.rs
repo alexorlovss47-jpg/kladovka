@@ -397,16 +397,16 @@ pub fn leftover_name_matches(name: &str, bundle_id: &str, app_name: &str) -> boo
             return true;
         }
     }
-    // Групповые контейнеры: <TeamID>.<bid> (и <TeamID>.<bid>.<подцель>),
-    // а также group.*-форма: `group.com.agent.super.extension.safari` —
-    // групповой контейнер приложения-источника, суффикс = bundle_id.
+    // Групповые контейнеры: <TeamID>.<bid> (и <TeamID>.<bid>.<подцель>).
+    // group.*-формы (`group.com.agent.super.extension.safari`,
+    // `group.XS85JU6YZ3.us.electronic.macdroid`) сюда НЕ попадают:
+    // суффикс после `group.` — это bundle_id приложения-источника,
+    // а не групповой идентификатор файла; матчится ends_with выше нет
+    // только если bid равен полному имени. Group Containers ищем
+    // отдельно: хвост = каталог, чей group-id суффиксно равен bid
+    // (см. find_leftovers_named_in, ветка Group Containers).
     if n.ends_with(&format!(".{bid}")) {
         return true;
-    }
-    if let Some(rest) = n.strip_prefix("group.") {
-        if rest == bid || rest.starts_with(&format!("{bid}.")) {
-            return true;
-        }
     }
     // <TeamID>.<bid>.<подцель>: суффикс после префикса команды.
     // Проверяем вхождение ".<bid>." — TeamID содержит точку только как разделитель.
@@ -418,6 +418,28 @@ pub fn leftover_name_matches(name: &str, bundle_id: &str, app_name: &str) -> boo
         return true;
     }
     false
+}
+
+/// Групповой контейнер принадлежит bundle_id?
+///
+/// macOS называет групповые контейнеры по entitlement `group.<id>`,
+/// где `<id>` — либо сам bundle_id (`group.com.agent.super.extension.safari`),
+/// либо TeamID + bundle (`group.XS85JU6YZ3.us.electronic.macdroid` — сюда
+/// НЕ относится, это имя каталога без `group.`-префикса в Либо,
+/// см. `leftover_name_matches`). Здесь покрываем обе формы:
+/// суффикс после `group.` равен bid или заканчивается на `.<bid>`.
+pub fn group_container_matches(name: &str, bundle_id: &str) -> bool {
+    let bid = bundle_id.trim().to_lowercase();
+    if bid.is_empty() {
+        return false;
+    }
+    let n = name.to_lowercase();
+    let Some(rest) = n.strip_prefix("group.") else {
+        return false;
+    };
+    rest == bid
+        || rest.ends_with(&format!(".{bid}"))
+        || rest.starts_with(&format!("{bid}."))
 }
 
 pub fn find_leftovers_in(home: &Path, bundle_id: &str) -> Vec<LeftoverEntry> {
@@ -439,7 +461,8 @@ pub fn find_leftovers_named_in(home: &Path, bundle_id: &str, app_name: &str) -> 
             let human_ok = app_name.trim() != ""
                 && (root == "Library/Application Support"
                     || root == "Library/Application Scripts");
-            let matched = leftover_name_matches(&name, &bid, if human_ok { app_name } else { "" });
+            let matched = leftover_name_matches(&name, &bid, if human_ok { app_name } else { "" })
+                || (root == "Library/Group Containers" && group_container_matches(&name, &bid));
             if !matched {
                 continue;
             }
@@ -939,16 +962,23 @@ mod tests {
 
     #[test]
     fn leftovers_match_group_dot_prefix() {
-        // Super Agent: групповой контейнер `group.<bundle_id>`.
-        assert!(leftover_name_matches(
+        // Super Agent: групповой контейнер `group.<bundle_id>` —
+        // отдельный matcher, не общий leftover_name_matches.
+        assert!(group_container_matches(
             "group.com.agent.super.extension.safari",
-            "com.agent.super.extension.safari",
-            ""
+            "com.agent.super.extension.safari"
         ));
-        assert!(!leftover_name_matches(
+        assert!(group_container_matches(
+            "group.XS85JU6YZ3.us.electronic.macdroid",
+            "us.electronic.macdroid"
+        ));
+        assert!(!group_container_matches(
             "group.com.agent.super.extension.safarihelper",
-            "com.agent.super.extension.safari",
-            ""
+            "com.agent.super.extension.safari"
+        ));
+        assert!(!group_container_matches(
+            "XS85JU6YZ3.us.electronic.macdroid",
+            "us.electronic.macdroid"
         ));
     }
 
