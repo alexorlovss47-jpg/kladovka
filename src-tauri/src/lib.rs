@@ -1071,6 +1071,11 @@ fn native_trash_one(path: &Path) -> Result<(), String> {
 struct RemovalOutcome {
     removed: Vec<String>,
     failed: Vec<String>,
+    /// Защищённые containermanagerd-контейнеры (EPERM): убрать из Кладовки
+    /// нельзя никаким путём — фронт показывает явное предупреждение с
+    /// кнопками «Продолжить без них» / «Показать в Finder» (Super Agent,
+    /// Momentum — живые кейсы 06.12).
+    protected_paths: Vec<String>,
     error: Option<String>,
 }
 
@@ -1078,8 +1083,17 @@ fn empty_removal_outcome() -> RemovalOutcome {
     RemovalOutcome {
         removed: Vec::new(),
         failed: Vec::new(),
+        protected_paths: Vec::new(),
         error: None,
     }
+}
+
+/// Путь — containermanagerd-контейнер под ~/Library?
+/// Только такие EPERM-отказы помечаем protected: обычные файлы с
+/// «operation not permitted» (SIP/TCC вне контейнеров) остаются failed.
+fn is_protected_container_path(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    s.contains("/Library/Containers/") || s.contains("/Library/Group Containers/")
 }
 
 /// Групповое удаление программы и отмеченных хвостов ОДНИМ заходом.
@@ -1132,16 +1146,23 @@ async fn remove_app_group(
             Err(e) if is_permission_error(&e) => needs_privileged.push(p.clone()),
             Err(e) => {
                 // «Operation not permitted» у containermanagerd-контейнеров
-                // (Super Agent, AI Chatbot): native trash, root mv и
+                // (Super Agent, Momentum, AI Chatbot): native trash, root mv и
                 // Finder-delete бессильны — Finder уходит в цикл «нет прав»
                 // (проверено вживую 06.12: osascript вис на delete, Finder
-                // бесконечно повторял отказ). Честный failed без пароля и
-                // без Finder-цикла; фронт показывает остаток + «Показать в
-                // Finder» для ручной чистки после перезапуска containermanagerd,
-                // если пользователь решит. Администратор тут не поможет.
-                outcome.failed.push(p.to_string_lossy().into_owned());
-                if outcome.error.is_none() {
-                    outcome.error = Some(e);
+                // бесконечно повторял отказ). Такие пути — protected_paths:
+                // фронт показывает явное предупреждение («защищены, убрать
+                // нельзя») с кнопкой продолжения и «Показать в Finder»,
+                // без парольного и без Finder-цикла. Администратор не поможет.
+                // Прочие не-permission отказы остаются failed.
+                if is_protected_container_path(p) {
+                    outcome.protected_paths.push(p.to_string_lossy().into_owned());
+                    // error НЕ ставим: фронт покажет отдельное предупреждение
+                    // про защищённые контейнеры, а не сырой EPERM следом.
+                } else {
+                    outcome.failed.push(p.to_string_lossy().into_owned());
+                    if outcome.error.is_none() {
+                        outcome.error = Some(e);
+                    }
                 }
             }
         }
@@ -1151,6 +1172,7 @@ async fn remove_app_group(
             Ok(group) => {
                 outcome.removed.extend(group.removed);
                 outcome.failed.extend(group.failed);
+                outcome.protected_paths.extend(group.protected_paths);
                 if outcome.error.is_none() {
                     outcome.error = group.error;
                 }
@@ -1165,6 +1187,9 @@ async fn remove_app_group(
             }
         }
     }
+    // protected_paths без failed — не ошибка потока: фронт покажет
+    // отдельное предупреждение про защищённые контейнеры. Generic-error
+    // синтезируем только по failed (как раньше).
     if outcome.error.is_none() && !outcome.failed.is_empty() {
         outcome.error = Some(format!(
             "Не удалось убрать всё: {}",
@@ -2051,6 +2076,29 @@ mod tests {
     #[test]
     fn slug_репозитория_без_схемы() {
         assert_eq!(repo_slug(), "alexorlovss47-jpg/kladovka");
+    }
+
+    #[test]
+    fn protected_container_path_детектит_containers_и_group_containers() {
+        let home = std::env::var("HOME").unwrap_or_default();
+        assert!(is_protected_container_path(Path::new(
+            &format!("{home}/Library/Containers/com.example.app")
+        )));
+        assert!(is_protected_container_path(Path::new(
+            &format!("{home}/Library/Group Containers/group.com.example.app")
+        )));
+        assert!(!is_protected_container_path(Path::new(
+            &format!("{home}/Library/Caches/com.example.app")
+        )));
+    }
+
+    #[test]
+    fn empty_removal_outcome_имеет_protected_paths() {
+        let outcome = empty_removal_outcome();
+        assert!(outcome.removed.is_empty());
+        assert!(outcome.failed.is_empty());
+        assert!(outcome.protected_paths.is_empty());
+        assert!(outcome.error.is_none());
     }
 
     #[test]

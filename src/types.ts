@@ -196,6 +196,8 @@ export type AppEntry = {
 export type RemovalOutcome = {
   removed: string[];
   failed: string[];
+  /** Защищённые containermanagerd-контейнеры: убрать из Кладовки нельзя. */
+  protectedPaths: string[];
   error: string | null;
 };
 

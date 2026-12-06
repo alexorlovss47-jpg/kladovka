@@ -71,7 +71,7 @@ export default function App() {
   const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
   const [menu, setMenu] = useState<MenuState>(null);
   const [newMenuPane, setNewMenuPane] = useState<string | null>(null);
-  const [uninstall, setUninstall] = useState<{ app: AppEntry; error: string | null; busy: boolean; done: boolean; partial: boolean } | null>(null);
+  const [uninstall, setUninstall] = useState<{ app: AppEntry; error: string | null; busy: boolean; done: boolean; partial: boolean; protectedPaths: string[] } | null>(null);
   const [leftovers, setLeftovers] = useState<LeftoverEntry[] | null>(null);
   // Выбранные хвосты живут здесь, а не в панели: главная кнопка диалога
   // убирает приложение и отмеченные хвосты одним групповым запросом.
@@ -164,6 +164,7 @@ export default function App() {
               busy: false,
               done: appRemoved,
               partial,
+              protectedPaths: outcome?.protectedPaths ?? [],
               error: outcome?.error ?? null,
             }
           : u,
@@ -201,7 +202,7 @@ export default function App() {
         applyOutcome(outcome, paths);
         setUninstall((u) =>
           u
-            ? { ...u, busy: false, error: outcome.error ?? null, partial: outcome.failed.length > 0 }
+            ? { ...u, busy: false, error: outcome.error ?? null, partial: outcome.failed.length > 0, protectedPaths: outcome.protectedPaths ?? [] }
             : u,
         );
       } catch (err) {
@@ -587,7 +588,7 @@ export default function App() {
         onRemoveFavorite={favs.removeFavorite}
         onLaunchApp={(path) => invoke("open_path", { path }).catch(() => {})}
         onRevealApp={(path) => invoke("reveal_path", { path }).catch(() => {})}
-        onUninstallApp={(app) => setUninstall({ app, error: null, busy: false, done: false, partial: false })}
+        onUninstallApp={(app) => setUninstall({ app, error: null, busy: false, done: false, partial: false, protectedPaths: [] })}
       />
 
       <main className="main">
@@ -942,6 +943,7 @@ export default function App() {
             busy={uninstall.busy}
             done={uninstall.done}
             partial={uninstall.partial}
+            protectedPaths={uninstall.protectedPaths}
             leftovers={leftovers}
             checkedLeftovers={checkedLeftovers}
             onToggleLeftover={toggleLeftover}

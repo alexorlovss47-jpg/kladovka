@@ -15,6 +15,8 @@ type Props = {
   done: boolean;
   /** Часть групповой операции не убралась: честно говорим об остатке. */
   partial: boolean;
+  /** Защищённые containermanagerd-контейнеры: убрать нельзя, нужен warning. */
+  protectedPaths: string[];
   /** null — скан хвостов ещё не запускался/идёт. */
   leftovers: LeftoverEntry[] | null;
   /** Выбранные хвосты: родитель держит состояние, панель только отображает. */
@@ -33,6 +35,7 @@ export function UninstallDialog({
   busy,
   done,
   partial,
+  protectedPaths,
   leftovers,
   checkedLeftovers,
   onToggleLeftover,
@@ -68,7 +71,30 @@ export function UninstallDialog({
         {!done && !error && (
           <div className="conflict-body">{t.uninstallGroupHint}</div>
         )}
-        {partial && !error && (
+        {protectedPaths.length > 0 && (
+          <div className="conflict-warn" role="alert">
+            <div>
+              {t.leftoversProtectedWarn.replace(
+                "{count}",
+                String(protectedPaths.length),
+              )}
+            </div>
+            <div className="modal-actions" style={{ marginTop: 8 }}>
+              <button className="act" onClick={onCancel} disabled={busy}>
+                {t.leftoversReveal}
+              </button>
+              <button
+                className="act danger"
+                onClick={onCancel}
+                disabled={busy}
+                autoFocus
+              >
+                {t.leftoversContinueAnyway}
+              </button>
+            </div>
+          </div>
+        )}
+        {partial && !error && protectedPaths.length === 0 && (
           <div className="conflict-warn">{t.uninstallPartial}</div>
         )}
         {error && (
@@ -93,9 +119,11 @@ export function UninstallDialog({
             <button
               className="act"
               onClick={() => {
-                const c = leftovers?.find((l) => l.path.includes("/Containers/"));
-                if (c) {
-                  void invoke("reveal_path", { path: c.path }).catch(() => undefined);
+                const path =
+                  protectedPaths[0] ??
+                  leftovers?.find((l) => l.path.includes("/Containers/"))?.path;
+                if (path) {
+                  void invoke("reveal_path", { path }).catch(() => undefined);
                 }
               }}
             >
