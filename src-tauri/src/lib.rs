@@ -1082,8 +1082,20 @@ fn is_permission_error(e: &str) -> bool {
     // «operation not permitted» под ~/Library у Apple-контейнеров — это
     // SIP/TCC, а не отсутствие прав владельца: admin там не поможет, а
     // повторные парольные диалоги только бесят (найдено на GarageBand).
-    let s = e.to_lowercase();
-    s.contains("permission denied") || s.contains("denied")
+    //
+    // Root-owned бандл в /Applications (напр. Sorted³) даёт другой текст:
+    // «couldn’t be moved to the trash because you don’t have permission
+    // to access it» (NSCocoaErrorDomain 513, afpAccessDenied) — без слова
+    // «denied». Такой отказ лечится admin-fallback (Этап 2.2).
+    let s = e
+        .to_lowercase()
+        .replace('’', "'")
+        .replace('‘', "'");
+    s.contains("permission denied")
+        || s.contains("denied")
+        || s.contains("don't have permission")
+        || s.contains("insufficient access")
+        || s.contains("afpaccessdenied")
 }
 
 /// Найти хвосты программы по bundle_id (Этап 2.1, только поиск).
@@ -1895,4 +1907,16 @@ mod tests {
         assert_eq!(repo_slug(), "alexorlovss47-jpg/kladovka");
     }
 
+    #[test]
+    fn permission_error_детектит_root_owned_бандл() {
+        // Sorted³ (root-owned, /Applications): NSCocoaErrorDomain 513.
+        assert!(is_permission_error(
+            "“Sorted³.app” couldn’t be moved to the trash because you don’t have permission to access it"
+        ));
+        assert!(is_permission_error("afpAccessDenied: Insufficient access privileges"));
+        assert!(is_permission_error("Permission denied (os error 13)"));
+        // SIP/TCC у GarageBand — НЕ permission, admin не поможет.
+        assert!(!is_permission_error("Operation not permitted"));
+        assert!(!is_permission_error("no such file or directory"));
+    }
 }
