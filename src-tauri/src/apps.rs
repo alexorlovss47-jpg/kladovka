@@ -397,12 +397,16 @@ pub fn leftover_name_matches(name: &str, bundle_id: &str, app_name: &str) -> boo
             return true;
         }
     }
-    // Групповые контейнеры: <TeamID>.<bid> (и <TeamID>.<bid>.<подцель>).
-    if let Some(pos) = n.rfind('.') {
-        let _ = pos;
-    }
+    // Групповые контейнеры: <TeamID>.<bid> (и <TeamID>.<bid>.<подцель>),
+    // а также group.*-форма: `group.com.agent.super.extension.safari` —
+    // групповой контейнер приложения-источника, суффикс = bundle_id.
     if n.ends_with(&format!(".{bid}")) {
         return true;
+    }
+    if let Some(rest) = n.strip_prefix("group.") {
+        if rest == bid || rest.starts_with(&format!("{bid}.")) {
+            return true;
+        }
     }
     // <TeamID>.<bid>.<подцель>: суффикс после префикса команды.
     // Проверяем вхождение ".<bid>." — TeamID содержит точку только как разделитель.
@@ -931,6 +935,21 @@ mod tests {
         // Без человеческого имени Application Support/MacDroid не находится.
         let plain = find_leftovers_in(sb.path(), bid);
         assert_eq!(plain.len(), 1, "без имени — только групповой контейнер: {:?}", plain.iter().map(|e| &e.path).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn leftovers_match_group_dot_prefix() {
+        // Super Agent: групповой контейнер `group.<bundle_id>`.
+        assert!(leftover_name_matches(
+            "group.com.agent.super.extension.safari",
+            "com.agent.super.extension.safari",
+            ""
+        ));
+        assert!(!leftover_name_matches(
+            "group.com.agent.super.extension.safarihelper",
+            "com.agent.super.extension.safari",
+            ""
+        ));
     }
 
     #[test]

@@ -1053,6 +1053,43 @@ async fn uninstall_app_group(
 
 /// Отдельный `TrashContext` на каждую операцию: native NSFileManager сам
 /// по одному вызывает Finder, поэтому обычные пути не ходят через root.
+/// Защищённый containermanagerd-контейнер (Super Agent, AI Chatbot и т.п.):
+/// обычный trash и root `mv` падают с «Operation not permitted», но
+/// Finder (пользовательская GUI-сессия) такой контейнер в Корзину кладёт —
+/// именно так пользователь чистил AI Chatbot вручную. Пробуем Finder-delete
+/// через osascript ТОЛЬКО для путей под ~/Library/Containers|Group Containers,
+/// где native trash уже отказал с EPERM: это не парольный диалог, а обычная
+/// операция Finder от имени пользователя. Синхронно в spawn_blocking —
+/// tokio::process для osascript в GUI-сессии теряет событие выхода.
+fn finder_trash_blocking(path: &Path) -> Result<(), String> {
+    // POSIX file в AppleScript — строка в двойных кавычках; путь уже прошёл
+    // гейты (~/Library + без управляющих символов), экранируем кавычки/слэши.
+    let raw = path.to_string_lossy();
+    let esc = raw.replace('\\', "\\\\").replace('"', "\\\"");
+    let script = format!("tell application \"Finder\" to delete (POSIX file \"{esc}\")");
+    let out = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(&script)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(if err.is_empty() {
+            "Finder не смог переместить в Корзину".into()
+        } else {
+            err
+        })
+    }
+}
+
+async fn finder_trash(path: PathBuf) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || finder_trash_blocking(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 fn native_trash_one(path: &Path) -> Result<(), String> {
     #[allow(unused_mut)]
     let mut ctx = trash::TrashContext::default();
@@ -1131,12 +1168,28 @@ async fn remove_app_group(
             Ok(()) => outcome.removed.push(p.to_string_lossy().into_owned()),
             Err(e) if is_permission_error(&e) => needs_privileged.push(p.clone()),
             Err(e) => {
-                // «Operation not permitted» и прочие не-permission отказы
-                // (SIP/TCC-контейнеры) честно помечаем failed без пароля:
-                // повторные диалоги там бесполезны.
-                outcome.failed.push(p.to_string_lossy().into_owned());
-                if outcome.error.is_none() {
-                    outcome.error = Some(e);
+                // «Operation not permitted» у containermanagerd-контейнеров:
+                // native trash и root mv бессильны, но Finder от имени
+                // пользователя такой контейнер в Корзину кладёт (AI Chatbot
+                // так и чистился). Пробуем Finder-delete один раз; если и он
+                // отказал — честный failed БЕЗ парольного цикла (GarageBand).
+                let joined = p.to_string_lossy();
+                let is_container = joined.contains("/Library/Containers/")
+                    || joined.contains("/Library/Group Containers/");
+                let mut handled = false;
+                if is_container {
+                    if let Ok(()) = finder_trash(p.clone()).await {
+                        if !p.exists() {
+                            outcome.removed.push(p.to_string_lossy().into_owned());
+                            handled = true;
+                        }
+                    }
+                }
+                if !handled {
+                    outcome.failed.push(p.to_string_lossy().into_owned());
+                    if outcome.error.is_none() {
+                        outcome.error = Some(e);
+                    }
                 }
             }
         }
