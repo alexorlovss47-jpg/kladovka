@@ -479,12 +479,14 @@ pub fn shell_quote(s: &str) -> String {
 /// каждый — через `shell_quote`. Перемещение в Корзину пользователя
 /// (`~/.Trash`), а не `rm`: восстановимо.
 pub fn privileged_trash_script(paths: &[PathBuf]) -> String {
-    let targets = paths
+    // Каждый путь квотится ОТДЕЛЬНО: склейка в один quoted-аргумент
+    // превращает N путей в одно несуществующее имя с пробелами —
+    // `mv` падал с «No such file» даже после верного пароля (0.2.4).
+    let quoted = paths
         .iter()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| shell_quote(&p.to_string_lossy()))
         .collect::<Vec<_>>()
         .join(" ");
-    let quoted = shell_quote(&targets);
     format!(
         "do shell script \"mkdir -p ~/.Trash && mv -f {quoted} ~/.Trash/\" with administrator privileges"
     )
@@ -830,6 +832,25 @@ mod tests {
         assert!(script.contains("with administrator privileges"));
         assert!(script.contains("'/Applications/My App.app'"), "script: {script}");
         assert!(script.contains("~/.Trash"), "script: {script}");
+    }
+
+    #[test]
+    fn privileged_trash_script_quotes_each_path_separately() {
+        // Регрессия 0.2.4: три пути склеивались в один quoted-аргумент —
+        // mv искал несуществующий файл с пробелами и падал после пароля.
+        let paths = vec![
+            PathBuf::from("/Users/x/Library/Containers/com.a"),
+            PathBuf::from("/Users/x/Library/Containers/com.b"),
+            PathBuf::from("/Users/x/Library/Containers/com.c"),
+        ];
+        let script = privileged_trash_script(&paths);
+        assert!(script.contains("'/Users/x/Library/Containers/com.a'"), "script: {script}");
+        assert!(script.contains("' '/Users/x/Library/Containers/com.b'") || script.contains("'/Users/x/Library/Containers/com.b'"), "script: {script}");
+        assert!(script.contains("'/Users/x/Library/Containers/com.c'"), "script: {script}");
+        assert!(
+            !script.contains("com.a /Users"),
+            "пути склеились в один аргумент: {script}"
+        );
     }
 
     #[test]
