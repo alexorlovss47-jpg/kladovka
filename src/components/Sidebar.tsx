@@ -19,6 +19,7 @@ type Props = {
   onRemoveFavorite: (path: string) => void;
   onLaunchApp: (path: string) => void;
   onRevealApp: (path: string) => void;
+  onUninstallApp: (app: AppEntry) => void;
 };
 
 export function Sidebar({
@@ -32,6 +33,7 @@ export function Sidebar({
   onRemoveFavorite,
   onLaunchApp,
   onRevealApp,
+  onUninstallApp,
 }: Props) {
   const fmtSize = fmtSizeWith(t);
   const [appsOpen, setAppsOpen] = useState(false);
@@ -115,9 +117,9 @@ export function Sidebar({
                     onClick={() => onLaunchApp(a.path)}
                     onContextMenu={(ev) => {
                       ev.preventDefault();
-                      onRevealApp(a.path);
+                      onUninstallApp(a);
                     }}
-                    title={`${a.name}${a.version ? ` — ${t.appsVersion} ${a.version}` : ""}\n${a.path}\n${t.appsReveal}: ${t.ctxHint}`}
+                    title={`${a.name}${a.version ? ` — ${t.appsVersion} ${a.version}` : ""}\n${a.path}\n${t.appsTrash}: ${t.ctxHint}`}
                   >
                     <span className="side-ico app-ico">
                       {url ? (
@@ -127,6 +129,25 @@ export function Sidebar({
                       )}
                     </span>
                     <span className="disk-name">{a.name}</span>
+                    <span
+                      className="app-menu-btn"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={t.appsReveal}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        onRevealApp(a.path);
+                      }}
+                      onKeyDown={(ev) => {
+                        if (ev.key === "Enter" || ev.key === " ") {
+                          ev.preventDefault();
+                          ev.stopPropagation();
+                          onRevealApp(a.path);
+                        }
+                      }}
+                    >
+                      ⋯
+                    </span>
                   </button>
                 );
               })}

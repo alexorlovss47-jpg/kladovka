@@ -1015,6 +1015,33 @@ async fn reveal_path(path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Удалить установленную программу в Корзину.
+///
+/// Проверяем, что это бандл из /Applications или ~/Applications и не сама
+/// Кладовка, затем идём через тот же нативный путь, что и файлы: NSFileManager,
+/// восстановимо из Корзины. При отказе ФС (root-owned бандл, пользователь без
+/// прав админа) возвращаем честную ошибку — привилегированный fallback здесь
+/// не делаем намеренно: это работа Этапа 2.
+#[tauri::command]
+async fn uninstall_app(path: String, bundle_id: Option<String>) -> Result<(), String> {
+    let p = expand(&path);
+    if let Some(reason) = apps::deletion_blocker(&p, bundle_id.as_deref()) {
+        return Err(reason);
+    }
+    tokio::task::spawn_blocking(move || {
+        #[allow(unused_mut)]
+        let mut ctx = trash::TrashContext::default();
+        #[cfg(target_os = "macos")]
+        {
+            use trash::macos::{DeleteMethod, TrashContextExtMacos};
+            ctx.set_delete_method(DeleteMethod::NsFileManager);
+        }
+        ctx.delete_all(std::slice::from_ref(&p)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 // ---------- дополнительные возможности (Этап 6) ----------
 
 #[tauri::command]
@@ -1399,6 +1426,7 @@ pub fn run() {
             special_dirs,
             disk_info,
             list_apps_command,
+            uninstall_app,
             copy_paths,
             move_paths,
             list_ops,

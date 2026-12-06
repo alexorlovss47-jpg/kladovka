@@ -27,6 +27,8 @@ import { KeymapModal } from "./components/KeymapModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { CreateDialog } from "./components/CreateDialog";
 import { ConflictDialog } from "./components/ConflictDialog";
+import { UninstallDialog } from "./components/UninstallDialog";
+import type { AppEntry } from "./types";
 import { OperationsPanel } from "./components/OperationsPanel";
 import { ContextMenu, type MenuTarget } from "./components/ContextMenu";
 import { PreviewPane } from "./components/PreviewPane";
@@ -62,13 +64,27 @@ export default function App() {
   setDateLocale(lang);
 
   const { prefs, update: updatePrefs } = usePrefs();
-  const { apps } = useApps(true);
+  const { apps, reload: reloadApps } = useApps(true);
   const [home, setHome] = useState<string | null>(null);
   const [places, setPlaces] = useState<DiskInfo[]>([]);
   const [disks, setDisks] = useState<DiskInfo[]>([]);
   const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
   const [menu, setMenu] = useState<MenuState>(null);
   const [newMenuPane, setNewMenuPane] = useState<string | null>(null);
+  const [uninstall, setUninstall] = useState<{ app: AppEntry; error: string | null; busy: boolean } | null>(null);
+
+  const confirmUninstall = useCallback(async () => {
+    if (!uninstall || uninstall.busy) return;
+    setUninstall((u) => (u ? { ...u, busy: true } : u));
+    try {
+      await invoke("uninstall_app", { path: uninstall.app.path, bundleId: uninstall.app.bundle_id });
+      setUninstall(null);
+      reloadApps();
+    } catch (err) {
+      const msg = String(err);
+      setUninstall((u) => (u ? { ...u, busy: false, error: msg } : u));
+    }
+  }, [uninstall, reloadApps]);
   const [showSettings, setShowSettings] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(() => shouldShowOnboarding(localStorage));
@@ -327,6 +343,7 @@ export default function App() {
         showOnboarding ||
         searchOpen ||
         extrasOpen ||
+        !!uninstall ||
         !!ops.conflict ||
         !!ops.dialog;
       if (modalOpen) {
@@ -341,6 +358,7 @@ export default function App() {
           setExtrasOpen(false);
           ops.setConflict(null);
           ops.setDialog(null);
+          if (!uninstall?.busy) setUninstall(null);
           if (showOnboarding) closeOnboarding();
         }
         return;
@@ -403,6 +421,7 @@ export default function App() {
     closeOnboarding,
     searchOpen,
     extrasOpen,
+    uninstall,
     ops,
   ]);
 
@@ -443,6 +462,7 @@ export default function App() {
         onRemoveFavorite={favs.removeFavorite}
         onLaunchApp={(path) => invoke("open_path", { path }).catch(() => {})}
         onRevealApp={(path) => invoke("reveal_path", { path }).catch(() => {})}
+        onUninstallApp={(app) => setUninstall({ app, error: null, busy: false })}
       />
 
       <main className="main">
@@ -786,6 +806,17 @@ export default function App() {
             onChange={ops.setDialog}
             onCommit={() => void ops.commitCreate()}
             onCancel={() => ops.setDialog(null)}
+          />
+        )}
+
+        {uninstall && (
+          <UninstallDialog
+            t={t}
+            app={uninstall.app}
+            error={uninstall.error}
+            busy={uninstall.busy}
+            onConfirm={() => void confirmUninstall()}
+            onCancel={() => setUninstall(null)}
           />
         )}
       </main>

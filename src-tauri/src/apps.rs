@@ -287,6 +287,43 @@ pub fn extract_icon_to_cache(app: &Path, key: &str) -> Option<String> {
     Some(dst.to_string_lossy().to_string())
 }
 
+/// Bundle id самой Кладовки — её удаление изнутри запрещено.
+pub const KLADOVKA_BUNDLE_ID: &str = "com.kladovka.desktop";
+
+/// Проверить, можно ли удалить программу. Возвращает причину отказа или None.
+///
+/// Отказы: саму Кладовку (защита от выстрела в ногу), бандлы вне известных
+/// каталогов приложений, отсутствующий путь, не-.app. Права на запись в
+/// родительский каталог НЕ проверяем здесь — `trash_paths` вернёт честную
+/// ошибку при отказе ФС (root-owned бандлы, обычный пользователь без admin).
+pub fn deletion_blocker(path: &Path, bundle_id: Option<&str>) -> Option<String> {
+    if bundle_id == Some(KLADOVKA_BUNDLE_ID) {
+        return Some("Кладовку нельзя удалить из неё самой".into());
+    }
+    if !path.is_dir()
+        || !path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase().ends_with(".app"))
+            .unwrap_or(false)
+    {
+        return Some("не похоже на приложение (.app)".into());
+    }
+    let allowed = app_dirs();
+    if !allowed.iter().any(|d| path.starts_with(d)) {
+        return Some("приложение вне /Applications и ~/Applications".into());
+    }
+    // Дополнительная страховка на случай, если bundle_id не пришёл или подменён:
+    // удалять саму Кладовку нельзя ни под каким именем бандла.
+    let is_kladovka = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase() == "kladovka.app")
+        .unwrap_or(false);
+    if is_kladovka {
+        return Some("Кладовку нельзя удалить из неё самой".into());
+    }
+    None
+}
+
 /// Собрать список установленных программ.
 ///
 /// Ошибки чтения отдельного бандла молча пропускаются: половина системных
@@ -477,6 +514,75 @@ mod tests {
         assert_eq!(name, "Ios App");
         assert_eq!(bid.as_deref(), Some("com.test.iosapp"));
         assert!(ver.is_none());
+    }
+
+    #[test]
+    fn blocker_refuses_kladovka_itself() {
+        let sb = Sandbox::new("blocker-klad");
+        let app = sb.path().join("Kladovka.app");
+        fs::create_dir_all(&app).unwrap();
+        assert!(deletion_blocker(&app, Some(KLADOVKA_BUNDLE_ID)).is_some());
+        // Другой бандл в том же пути — отказ только по bundle id.
+        assert!(deletion_blocker(&app, Some("com.other.app")).is_some()); // вне app_dirs
+    }
+
+    #[test]
+    fn blocker_refuses_non_app_and_foreign_paths() {
+        let sb = Sandbox::new("blocker-misc");
+        // Не .app.
+        let dir = sb.path().join("Folder");
+        fs::create_dir_all(&dir).unwrap();
+        assert!(deletion_blocker(&dir, None).is_some());
+        // Файл, а не каталог.
+        let file = sb.path().join("x.app");
+        fs::write(&file, b"x").unwrap();
+        assert!(deletion_blocker(&file, None).is_some());
+        // Существующий .app вне /Applications и ~/Applications.
+        let app = sb.path().join("Other.app");
+        fs::create_dir_all(&app).unwrap();
+        assert!(deletion_blocker(&app, Some("com.example.other")).is_some());
+    }
+
+    #[test]
+    fn blocker_accepts_app_under_home_applications() {
+        let home = dirs::home_dir().expect("нет домашней папки");
+        let dir = home.join("Applications");
+        fs::create_dir_all(&dir).unwrap();
+        let app = dir.join("KladovkaBlockerFixture.app");
+        fs::create_dir_all(&app).unwrap();
+        let outcome = deletion_blocker(&app, Some("com.kladovka.blocker-fixture"));
+        fs::remove_dir_all(&app).ok();
+        assert_eq!(
+            outcome, None,
+            "бандл в ~/Applications должен проходить: {:?}",
+            outcome
+        );
+    }
+
+    #[test]
+    fn blocker_refuses_kladovka_by_name_even_without_bundle_id() {
+        let home = dirs::home_dir().expect("нет домашней папки");
+        let dir = home.join("Applications");
+        fs::create_dir_all(&dir).unwrap();
+        let app = dir.join("Kladovka.app");
+        // Если рядом настоящая Кладовка — не трогаем.
+        if app.exists() {
+            return;
+        }
+        fs::create_dir_all(&app).unwrap();
+        let outcome = deletion_blocker(&app, None);
+        let outcome_other = deletion_blocker(&app, Some("com.malicious.spoof"));
+        fs::remove_dir_all(&app).ok();
+        assert!(
+            outcome.is_some(),
+            "Kladovka.app без bundle id должна блокироваться: {:?}",
+            outcome
+        );
+        assert!(
+            outcome_other.is_some(),
+            "Kladovka.app с чужим bundle id должна блокироваться: {:?}",
+            outcome_other
+        );
     }
 
     #[test]
