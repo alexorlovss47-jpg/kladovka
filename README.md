@@ -43,7 +43,7 @@ Finder is fine until you copy a hundred files and get a spinner with no percenta
 - **History** — back and forward, like a browser
 - **Breadcrumb path bar** — every segment is clickable
 - **Sidebar** — Places (Home, Documents, Downloads, Desktop, Pictures, Projects) plus every mounted volume
-- **Applications section** — collapsible list of all installed apps with real icons and versions; click to launch, right-click to reveal in Finder, with a name filter. `.app` bundles are also findable by the extension filter
+- **Applications section** — collapsible list of all installed apps with real icons and versions; click to launch, right-click to open the removal dialog, `⋯` reveals in Finder, with a name filter. `.app` bundles are also findable by the extension filter
 - **Favourites** — star any folder; right-click the star to remove it
 - **Disks and external drives** — all volumes from `/Volumes` with usage bars, free and total via `statvfs`
 - **Symlink resolution** — following a link lands you in the real folder
@@ -81,6 +81,17 @@ Finder is fine until you copy a hundred files and get a spinner with no percenta
 - **Copy path** — straight to the clipboard
 - **Create files** — txt, md, json, csv, py, rs, sh, html, plus **valid empty .docx / .xlsx** (real Office skeletons, not zero-byte files)
 - **Create folders**
+- **Uninstall apps cleanly** — see below
+
+### Uninstalling apps
+
+Right-click an app in the **Applications** sidebar section (or use the `⋯` button only to reveal it in Finder). Kladovka opens a confirmation dialog:
+
+1. **The app bundle** — click **Move to Trash**. The `.app` goes to the macOS Trash, so it's recoverable — nothing is permanently deleted. Kladovka itself cannot be removed this way. `Esc` cancels.
+2. **Leftovers** — Kladovka scans `~/Library` by the app's exact bundle id (Application Support, Caches, Containers, Group Containers, Preferences, Logs, Saved Application State, LaunchAgents, Cookies, HTTPStorages, WebKit) and lists candidates with sizes. Tick what to remove and click **Remove selected (n)** — those go to the Trash too. Matching is exact on the bundle id, so another app with a similar prefix is never touched; shared vendor folders are shown only if they carry this app's bundle id.
+3. **System apps** (root-owned, in `/Applications`) — after the normal move is refused, Kladovka asks for the administrator password via the system dialog and moves the bundle to the Trash with admin rights. For leftover cleanup, if the system refuses (for example SIP-protected Apple group containers, as with GarageBand), Kladovka shows the error instead of looping password prompts — those containers can be left as-is or removed via Finder.
+
+The `⋯` button next to an app only reveals it in Finder; actual removal goes through the dialog above.
 
 ### Interface
 
@@ -147,13 +158,13 @@ Everything below is remappable in Settings (`⌘,` → Keys).
 | UI | React 19 + TypeScript + Vite |
 | FS operations | `spawn_blocking` + progress events — the UI never blocks |
 | State | atomic swaps, no UI-blocking locks |
-| Trash | the `trash` crate (native macOS API, no `osascript`) |
+| Trash | the `trash` crate (native macOS API; admin fallback for system-owned bundles) |
 | Archives | the `zip` crate, Deflated, preserving permissions |
 | Theme and language | system settings with manual override |
 
 **Tests:** 140 Rust + 42 frontend. They cover the cases that used to cause data loss: symlinks, cycles, copying into itself, overwrite-on-create, and concurrent operations, plus `.icns` parsing and the Applications scanner.
 
-**Rust commands:** `list_dir`, `copy_paths`, `move_paths`, `pause_op`, `resume_op`, `cancel_op`, `trash_paths`, `rename_path`, `create_dir`, `create_file`, `search_tree`, `advanced_search`, `largest_files`, `find_duplicates`, `create_archive`, `extract_archive`, `plan_rename`, `apply_rename`, `compare_dirs`, `folder_size`, `preview_info`, `read_text_preview`, `disk_info`, `list_apps_command`, `open_path`, `reveal_path`, `new_window`.
+**Rust commands:** `list_dir`, `copy_paths`, `move_paths`, `pause_op`, `resume_op`, `cancel_op`, `trash_paths`, `rename_path`, `create_dir`, `create_file`, `search_tree`, `advanced_search`, `largest_files`, `find_duplicates`, `create_archive`, `extract_archive`, `plan_rename`, `apply_rename`, `compare_dirs`, `folder_size`, `preview_info`, `read_text_preview`, `disk_info`, `list_apps_command`, `uninstall_app`, `find_app_leftovers`, `trash_leftovers`, `open_path`, `reveal_path`, `new_window`.
 
 ## Install
 
