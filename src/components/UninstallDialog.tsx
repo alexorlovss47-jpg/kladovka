@@ -80,7 +80,16 @@ export function UninstallDialog({
               )}
             </div>
             <div className="modal-actions" style={{ marginTop: 8 }}>
-              <button className="act" onClick={onCancel} disabled={busy}>
+              <button
+                className="act"
+                disabled={busy}
+                onClick={() => {
+                  const path = protectedPaths[0];
+                  if (path) {
+                    void invoke("reveal_path", { path }).catch(() => undefined);
+                  }
+                }}
+              >
                 {t.leftoversReveal}
               </button>
               <button
