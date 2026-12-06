@@ -1024,20 +1024,31 @@ async fn reveal_path(path: String) -> Result<(), String> {
 #[tauri::command]
 async fn uninstall_app(path: String, bundle_id: Option<String>) -> Result<RemovalOutcome, String> {
     let p = expand(&path);
-    if let Some(reason) = apps::deletion_blocker(&p, bundle_id.as_deref()) {
-        return Err(reason);
-    }
-    // Сначала пробуем обычный путь. Если macOS отказала именно из-за прав —
-    // только тогда ОДИН системный admin-диалог на bundle целиком.
-    match native_trash_one(&p) {
-        Ok(()) => {
-            let mut outcome = empty_removal_outcome();
-            outcome.removed.push(p.to_string_lossy().into_owned());
-            Ok(outcome)
-        }
-        Err(e) if is_permission_error(&e) => privileged_trash(std::slice::from_ref(&p)).await,
-        Err(e) => Err(e),
-    }
+    remove_app_group(Some(p), Vec::new(), bundle_id).await
+}
+
+/// Групповое удаление программы И отмеченных хвостов одним запросом.
+///
+/// Главная кнопка диалога зовёт именно эту команду: backend убирает
+/// программу и все выбранные хвосты одним проходом, а permission-отказные
+/// пути уезжают ОДНИМ привилегированным диалогом (а не двумя, как раньше
+/// при раздельном `uninstall_app` + `trash_leftovers`).
+/// `path` пустая = программа уже удалена, чистятся только хвосты.
+#[tauri::command]
+async fn uninstall_app_group(
+    path: String,
+    leftover_paths: Vec<String>,
+    bundle_id: Option<String>,
+    app_name: Option<String>,
+) -> Result<RemovalOutcome, String> {
+    let _ = app_name; // имя нужно только поиску хвостов; удаление идёт по путям.
+    let app_path = if path.trim().is_empty() {
+        None
+    } else {
+        Some(expand(&path))
+    };
+    let expanded: Vec<PathBuf> = leftover_paths.iter().map(|p| expand(p)).collect();
+    remove_app_group(app_path, expanded, bundle_id).await
 }
 
 /// Отдельный `TrashContext` на каждую операцию: native NSFileManager сам
@@ -1069,6 +1080,93 @@ fn empty_removal_outcome() -> RemovalOutcome {
         failed: Vec::new(),
         error: None,
     }
+}
+
+/// Групповое удаление программы и отмеченных хвостов ОДНИМ заходом.
+///
+/// Именно здесь раньше было два admin-диалога: `uninstall_app` и
+/// `trash_leftovers` вызывались по очереди с фронта. Теперь backend
+/// сам: (1) пробует native-trash по одному на каждый путь — обычный
+/// случай без пароля; (2) ВСЕ permission-отказные пути (программа из
+/// /Applications И хвосты) собирает в ОДИН `privileged_trash` —
+/// один системный диалог на всю группу.
+///
+/// `app_path` пустая строка = программу уже убрали (остались только
+/// хвосты); тогда группа = только хвосты. `leftover_paths` уже
+/// проверены вызывающим на принадлежность ~/Library; здесь повторно
+/// гейтим каждый путь через `privileged_path_safe`/`leftover_path_allowed`.
+async fn remove_app_group(
+    app_path: Option<PathBuf>,
+    leftover_paths: Vec<PathBuf>,
+    bundle_id: Option<String>,
+) -> Result<RemovalOutcome, String> {
+    // Валидация ДО любых перемещений: небезопасный путь режет всю группу.
+    if let Some(p) = &app_path {
+        if let Some(reason) = apps::deletion_blocker(p, bundle_id.as_deref()) {
+            return Err(reason);
+        }
+        if !apps::privileged_path_safe(p) {
+            return Err(format!("путь не прошёл проверку безопасности: {}", p.display()));
+        }
+    }
+    for p in &leftover_paths {
+        if !apps::leftover_path_allowed(p, bundle_id.as_deref()) {
+            return Err(format!("путь вне ~/Library: {}", p.display()));
+        }
+        if !apps::privileged_path_safe(p) {
+            return Err(format!("путь не прошёл проверку безопасности: {}", p.display()));
+        }
+    }
+
+    let mut all: Vec<PathBuf> = Vec::new();
+    if let Some(p) = &app_path {
+        all.push(p.clone());
+    }
+    all.extend(leftover_paths.iter().cloned());
+
+    let mut outcome = empty_removal_outcome();
+    let mut needs_privileged: Vec<PathBuf> = Vec::new();
+    for p in &all {
+        match native_trash_one(p) {
+            Ok(()) => outcome.removed.push(p.to_string_lossy().into_owned()),
+            Err(e) if is_permission_error(&e) => needs_privileged.push(p.clone()),
+            Err(e) => {
+                // «Operation not permitted» и прочие не-permission отказы
+                // (SIP/TCC-контейнеры) честно помечаем failed без пароля:
+                // повторные диалоги там бесполезны.
+                outcome.failed.push(p.to_string_lossy().into_owned());
+                if outcome.error.is_none() {
+                    outcome.error = Some(e);
+                }
+            }
+        }
+    }
+    if !needs_privileged.is_empty() {
+        match privileged_trash(&needs_privileged).await {
+            Ok(group) => {
+                outcome.removed.extend(group.removed);
+                outcome.failed.extend(group.failed);
+                if outcome.error.is_none() {
+                    outcome.error = group.error;
+                }
+            }
+            Err(e) => {
+                outcome.failed.extend(
+                    needs_privileged
+                        .iter()
+                        .map(|p| p.to_string_lossy().into_owned()),
+                );
+                outcome.error.get_or_insert(e);
+            }
+        }
+    }
+    if outcome.error.is_none() && !outcome.failed.is_empty() {
+        outcome.error = Some(format!(
+            "Не удалось убрать всё: {}",
+            outcome.failed.join("; ")
+        ));
+    }
+    Ok(outcome)
 }
 
 /// Привилегированное перемещение в Корзину (Этап 2.2).
@@ -1157,12 +1255,14 @@ fn is_permission_error(e: &str) -> bool {
 }
 
 /// Найти хвосты программы по bundle_id (Этап 2.1, только поиск).
+/// `app_name` — человеческое имя для Application Support (MacDroid и т.п.).
 #[tauri::command]
-async fn find_app_leftovers(bundle_id: String) -> Result<Vec<apps::LeftoverEntry>, String> {
+async fn find_app_leftovers(bundle_id: String, app_name: Option<String>) -> Result<Vec<apps::LeftoverEntry>, String> {
     if bundle_id.trim().is_empty() {
         return Err("нет bundle id".into());
     }
-    tokio::task::spawn_blocking(move || apps::find_leftovers(&bundle_id))
+    let name = app_name.unwrap_or_default();
+    tokio::task::spawn_blocking(move || apps::find_leftovers_named(&bundle_id, &name))
         .await
         .map_err(|e| e.to_string())
 }
@@ -1181,59 +1281,7 @@ async fn find_app_leftovers(bundle_id: String) -> Result<Vec<apps::LeftoverEntry
 #[tauri::command]
 async fn trash_leftovers(paths: Vec<String>, bundle_id: Option<String>) -> Result<RemovalOutcome, String> {
     let expanded: Vec<PathBuf> = paths.iter().map(|p| expand(p)).collect();
-    for p in &expanded {
-        if !apps::leftover_path_allowed(p, bundle_id.as_deref()) {
-            return Err(format!("путь вне ~/Library: {}", p.display()));
-        }
-    }
-
-    let mut outcome = empty_removal_outcome();
-    // Native trash пробуем ПО ОДНОМУ: batch `delete_all` на первой ошибке
-    // теряет остальные пути, и пользователь снова жмёт «убрать» — а для
-    // привилегированных хвостов это повторный системный диалог.
-    // Успешные пути фиксируем сразу; отказы собираем списком.
-    let mut needs_privileged: Vec<PathBuf> = Vec::new();
-    for p in &expanded {
-        match native_trash_one(p) {
-            Ok(()) => outcome.removed.push(p.to_string_lossy().into_owned()),
-            Err(e) if is_permission_error(&e) => needs_privileged.push(p.clone()),
-            Err(e) => {
-                outcome.failed.push(p.to_string_lossy().into_owned());
-                if outcome.error.is_none() {
-                    outcome.error = Some(e);
-                }
-            }
-        }
-    }
-
-    // Одним групповым привилегированным запросом переносим все оставшиеся
-    // permission-отказные хвосты, а не по одному на каждый клик.
-    if !needs_privileged.is_empty() {
-        match privileged_trash(&needs_privileged).await {
-            Ok(group) => {
-                outcome.removed.extend(group.removed);
-                outcome.failed.extend(group.failed);
-                if outcome.error.is_none() {
-                    outcome.error = group.error;
-                }
-            }
-            Err(e) => {
-                outcome.failed.extend(
-                    needs_privileged
-                        .iter()
-                        .map(|p| p.to_string_lossy().into_owned()),
-                );
-                outcome.error.get_or_insert(e);
-            }
-        }
-    }
-    if outcome.error.is_none() && !outcome.failed.is_empty() {
-        outcome.error = Some(format!(
-            "Не удалось убрать всё: {}",
-            outcome.failed.join("; ")
-        ));
-    }
-    Ok(outcome)
+    remove_app_group(None, expanded, bundle_id).await
 }
 
 // ---------- дополнительные возможности (Этап 6) ----------
@@ -1621,6 +1669,7 @@ pub fn run() {
             disk_info,
             list_apps_command,
             uninstall_app,
+            uninstall_app_group,
             find_app_leftovers,
             trash_leftovers,
             copy_paths,

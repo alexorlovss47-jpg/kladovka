@@ -91,7 +91,7 @@ export default function App() {
     let cancelled = false;
     setLeftovers(null);
     setCheckedLeftovers(new Set());
-    invoke<LeftoverEntry[]>("find_app_leftovers", { bundleId: bid })
+    invoke<LeftoverEntry[]>("find_app_leftovers", { bundleId: bid, appName: uninstall.app.name })
       .then((r) => {
         if (!cancelled) setLeftovers(r);
       })
@@ -143,21 +143,17 @@ export default function App() {
     );
     setUninstall((u) => (u ? { ...u, busy: true, error: null } : u));
     try {
-      // Сначала приложение: если оно root-owned, backend сам покажет один
-      // admin-диалог. Затем хвосты одним групповым вызовом — второй диалог
-      // появится только если часть хвостов реально потребовала прав.
-      const appOutcome = await invoke<RemovalOutcome>("uninstall_app", {
+      // ОДИН групповой вызов: backend убирает программу и все отмеченные
+      // хвосты одним проходом; permission-отказные пути уезжают одним
+      // привилегированным диалогом (раньше было два — на программу и хвосты).
+      const groupOutcome = await invoke<RemovalOutcome>("uninstall_app_group", {
         path: appPath,
+        leftoverPaths: selected,
         bundleId: bid,
+        appName: uninstall.app.name,
       });
-      const appRemoved = appOutcome.removed.includes(appPath);
-      let outcome: RemovalOutcome | null = null;
-      if (selected.length > 0) {
-        outcome = await invoke<RemovalOutcome>("trash_leftovers", {
-          paths: selected,
-          bundleId: bid,
-        });
-      }
+      const appRemoved = groupOutcome.removed.includes(appPath);
+      const outcome: RemovalOutcome | null = groupOutcome;
       applyOutcome(outcome, selected);
       const failed = [...(appRemoved ? [] : [appPath]), ...(outcome?.failed ?? [])];
       const partial = failed.length > 0;
@@ -168,14 +164,14 @@ export default function App() {
               busy: false,
               done: appRemoved,
               partial,
-              error: outcome?.error ?? appOutcome.error ?? null,
+              error: outcome?.error ?? null,
             }
           : u,
       );
       if (appRemoved) reloadApps();
       if (bid) {
         try {
-          const fresh = await invoke<LeftoverEntry[]>("find_app_leftovers", { bundleId: bid });
+          const fresh = await invoke<LeftoverEntry[]>("find_app_leftovers", { bundleId: bid, appName: uninstall.app.name });
           setLeftovers(fresh);
           setCheckedLeftovers((prev) => {
             const alive = new Set(fresh.map((l) => l.path));

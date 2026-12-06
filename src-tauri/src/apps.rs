@@ -343,6 +343,7 @@ fn leftover_roots(home: &Path) -> Vec<&'static str> {
     let _ = home;
     vec![
         "Library/Application Support",
+        "Library/Application Scripts",
         "Library/Caches",
         "Library/Containers",
         "Library/Group Containers",
@@ -362,7 +363,66 @@ fn leftover_roots(home: &Path) -> Vec<&'static str> {
 /// `<bundle_id>.plist` / `<bundle_id>.*.plist`, в остальных — каталог с
 /// именем ровно bundle_id. Group Containers и Application Support часто
 /// общие на вендора — пользователь выбирает чекбоксами в диалоге.
+/// Имя каталога хвоста совпадает с bundle_id программы?
+///
+/// Group Containers на macOS хранят групповые контейнеры как
+/// `<TeamID>.<bundle_id>` (напр. `XS85JU6YZ3.us.electronic.macdroid`),
+/// Application Scripts — так же, плюс подцели вида
+/// `<bundle_id>.AFTFinderSync`. Application Support у ряда вендоров
+/// называется человеческим именем приложения (`MacDroid`), а не
+/// bundle-id. Поэтому матчинг:
+///
+/// - точное равенство (case-insensitive);
+/// - `<bundle_id>.plist` и `<bundle_id>.<подцель>` — но НЕ любой
+///   префикс: `com.example.apphelper` не должен цепляться к
+///   `com.example.app` (разделитель обязателен);
+/// - суффикс `.<bundle_id>` — групповой контейнер с TeamID-префиксом;
+/// - в Application Support / Application Scripts также по
+///   человеческому имени приложения, если оно задано вызывающим.
+///
+/// `app_name` — CFBundleDisplayName/CFBundleName удаляемой программы;
+/// пустая строка отключает человеческий матч (тесты старого API).
+pub fn leftover_name_matches(name: &str, bundle_id: &str, app_name: &str) -> bool {
+    let bid = bundle_id.trim().to_lowercase();
+    if bid.is_empty() {
+        return false;
+    }
+    let n = name.to_lowercase();
+    if n == bid || n == format!("{bid}.plist") {
+        return true;
+    }
+    // Подцели bundle-id: <bid>.<что-угодно> с обязательным разделителем.
+    if let Some(rest) = n.strip_prefix(&bid) {
+        if rest.starts_with('.') {
+            return true;
+        }
+    }
+    // Групповые контейнеры: <TeamID>.<bid> (и <TeamID>.<bid>.<подцель>).
+    if let Some(pos) = n.rfind('.') {
+        let _ = pos;
+    }
+    if n.ends_with(&format!(".{bid}")) {
+        return true;
+    }
+    // <TeamID>.<bid>.<подцель>: суффикс после префикса команды.
+    // Проверяем вхождение ".<bid>." — TeamID содержит точку только как разделитель.
+    if n.contains(&format!(".{bid}.")) {
+        return true;
+    }
+    let an = app_name.trim().to_lowercase();
+    if !an.is_empty() && n == an {
+        return true;
+    }
+    false
+}
+
 pub fn find_leftovers_in(home: &Path, bundle_id: &str) -> Vec<LeftoverEntry> {
+    find_leftovers_named_in(home, bundle_id, "")
+}
+
+/// Как `find_leftovers_in`, но дополнительно матчит человеческое имя
+/// приложения в Application Support / Application Scripts (MacDroid и т.п.).
+pub fn find_leftovers_named_in(home: &Path, bundle_id: &str, app_name: &str) -> Vec<LeftoverEntry> {
     let bid = bundle_id.to_lowercase();
     let mut out: Vec<LeftoverEntry> = Vec::new();
     for root in leftover_roots(home) {
@@ -372,9 +432,10 @@ pub fn find_leftovers_in(home: &Path, bundle_id: &str) -> Vec<LeftoverEntry> {
         };
         for item in rd.flatten() {
             let name = item.file_name().to_string_lossy().to_string();
-            let matched = name.to_lowercase() == bid
-                || name.to_lowercase() == format!("{bid}.plist")
-                || name.to_lowercase().starts_with(&format!("{bid}."));
+            let human_ok = app_name.trim() != ""
+                && (root == "Library/Application Support"
+                    || root == "Library/Application Scripts");
+            let matched = leftover_name_matches(&name, &bid, if human_ok { app_name } else { "" });
             if !matched {
                 continue;
             }
@@ -404,10 +465,16 @@ pub fn find_leftovers_in(home: &Path, bundle_id: &str) -> Vec<LeftoverEntry> {
 
 /// Хвосты программы в реальном ~/Library.
 pub fn find_leftovers(bundle_id: &str) -> Vec<LeftoverEntry> {
+    find_leftovers_named(bundle_id, "")
+}
+
+/// Как `find_leftovers`, но с человеческим именем приложения для
+/// Application Support (MacDroid-стиль имён каталогов).
+pub fn find_leftovers_named(bundle_id: &str, app_name: &str) -> Vec<LeftoverEntry> {
     let Some(home) = dirs::home_dir() else {
         return Vec::new();
     };
-    find_leftovers_in(&home, bundle_id)
+    find_leftovers_named_in(&home, bundle_id, app_name)
 }
 
 /// Проверка пути хвоста перед удалением: под ~/Library, не сама Кладовка.
@@ -803,6 +870,67 @@ mod tests {
                 .iter()
                 .all(|p| !p.contains("myapphelper") && !p.contains("com.other"))
         );
+    }
+
+    #[test]
+    fn leftovers_match_team_prefix_and_human_name() {
+        // Регрессия MacDroid: групповой контейнер с TeamID-префиксом и
+        // человеческое имя в Application Support не находились строгим
+        // равенством по bundle-id.
+        assert!(leftover_name_matches(
+            "XS85JU6YZ3.us.electronic.macdroid",
+            "us.electronic.macdroid",
+            ""
+        ));
+        assert!(leftover_name_matches(
+            "us.electronic.macdroid.AFTFinderSync",
+            "us.electronic.macdroid",
+            ""
+        ));
+        assert!(leftover_name_matches("MacDroid", "us.electronic.macdroid", "MacDroid"));
+        assert!(!leftover_name_matches("MacDroid", "us.electronic.macdroid", ""));
+        // Префикс без разделителя не должен матчиться.
+        assert!(!leftover_name_matches(
+            "us.electronic.macdroidhelper",
+            "us.electronic.macdroid",
+            ""
+        ));
+        assert!(!leftover_name_matches(
+            "com.example.myapphelper",
+            "com.example.myapp",
+            ""
+        ));
+    }
+
+    #[test]
+    fn leftovers_find_group_container_and_human_dir() {
+        let sb = Sandbox::new("leftovers-macdroid");
+        let bid = "us.electronic.macdroid";
+        let gc = sb
+            .path()
+            .join("Library/Group Containers")
+            .join("XS85JU6YZ3.us.electronic.macdroid");
+        fs::create_dir_all(&gc).unwrap();
+        fs::write(gc.join("data.bin"), b"group").unwrap();
+        let sup = sb.path().join("Library/Application Support/MacDroid");
+        fs::create_dir_all(&sup).unwrap();
+        fs::write(sup.join("data.bin"), b"support").unwrap();
+        // Чужой helper с похожим префиксом.
+        let alien = sb
+            .path()
+            .join("Library/Group Containers")
+            .join("XS85JU6YZ3.us.electronic.macdroidhelper");
+        fs::create_dir_all(&alien).unwrap();
+
+        let got = find_leftovers_named_in(sb.path(), bid, "MacDroid");
+        let all: Vec<String> = got.iter().map(|e| e.path.clone()).collect();
+        assert_eq!(got.len(), 2, "ожидались ровно 2 хвоста: {:?}", all);
+        assert!(all.iter().any(|x| x.contains("Group Containers")));
+        assert!(all.iter().any(|x| x.contains("Application Support")));
+        assert!(all.iter().all(|x| !x.contains("macdroidhelper")));
+        // Без человеческого имени Application Support/MacDroid не находится.
+        let plain = find_leftovers_in(sb.path(), bid);
+        assert_eq!(plain.len(), 1, "без имени — только групповой контейнер: {:?}", plain.iter().map(|e| &e.path).collect::<Vec<_>>());
     }
 
     #[test]
