@@ -192,12 +192,16 @@ export type AppEntry = {
   icon: string | null;
 };
 
-/** Итог группового удаления (зеркалит RemovalOutcome из lib.rs). */
+/** Итог группового удаления (зеркалит RemovalOutcome из lib.rs).
+ * Serde поля структуры без rename, поэтому на границе IPC имена snake_case:
+ * `protected_paths`, а не `protectedPaths`. Живая регрессия Disk Speed Test
+ * 06.12: бэкенд корректно помечал контейнер protected, но фронт читал
+ * несуществующее camelCase-поле и предупреждение никогда не показывалось. */
 export type RemovalOutcome = {
   removed: string[];
   failed: string[];
   /** Защищённые containermanagerd-контейнеры: убрать из Кладовки нельзя. */
-  protectedPaths: string[];
+  protected_paths: string[];
   error: string | null;
 };
 

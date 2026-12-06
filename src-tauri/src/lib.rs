@@ -2145,6 +2145,25 @@ mod tests {
     }
 
     #[test]
+    fn removal_outcome_сериализуется_в_protected_paths_а_не_camelcase() {
+        // Живая регрессия 06.12.2026 (Disk Speed Test): Rust отдавал
+        // `protected_paths`, а фронт читал `protectedPaths`; предупреждение
+        // никогда не показывалось. Граница IPC — snake_case, как у
+        // bundle_id/is_dir у соседних структур.
+        let mut outcome = empty_removal_outcome();
+        outcome.protected_paths.push(
+            "/Users/test/Library/Containers/com.blackmagic-design.DiskSpeedTest".into(),
+        );
+        let json = serde_json::to_value(&outcome).expect("outcome сериализуется");
+        assert!(json.get("protected_paths").is_some(), "нет snake_case: {json}");
+        assert!(json.get("protectedPaths").is_none(), "появился camelCase: {json}");
+        assert_eq!(
+            json["protected_paths"][0],
+            "/Users/test/Library/Containers/com.blackmagic-design.DiskSpeedTest"
+        );
+    }
+
+    #[test]
     fn classify_failed_path_ставит_swiftserver_в_protected_а_прочие_в_failed() {
         // Живая регрессия 06.12.2026: SwiftServer оставил три контейнера,
         // но привилегированная ветка складывала FAILED только в failed,

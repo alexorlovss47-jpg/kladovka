@@ -164,7 +164,7 @@ export default function App() {
               busy: false,
               done: appRemoved,
               partial,
-              protectedPaths: outcome?.protectedPaths ?? [],
+              protectedPaths: outcome?.protected_paths ?? [],
               error: outcome?.error ?? null,
             }
           : u,
@@ -202,7 +202,7 @@ export default function App() {
         applyOutcome(outcome, paths);
         setUninstall((u) =>
           u
-            ? { ...u, busy: false, error: outcome.error ?? null, partial: outcome.failed.length > 0, protectedPaths: outcome.protectedPaths ?? [] }
+            ? { ...u, busy: false, error: outcome.error ?? null, partial: outcome.failed.length > 0, protectedPaths: outcome.protected_paths ?? [] }
             : u,
         );
       } catch (err) {
