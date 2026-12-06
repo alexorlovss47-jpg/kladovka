@@ -1060,12 +1060,19 @@ async fn privileged_trash(paths: &[PathBuf]) -> Result<(), String> {
         }
     }
     let script = apps::privileged_trash_script(paths);
-    let out = tokio::process::Command::new("osascript")
-        .arg("-e")
-        .arg(&script)
-        .output()
-        .await
-        .map_err(|e| e.to_string())?;
+    // НЕ tokio::process::output(): на macOS при GUI-сессии событие выхода
+    // osascript (уходит в SecurityAgent) теряется в kqueue — промис висит
+    // вечно в busy без ошибки и без удаления (поймано вживую на AI Chatbot).
+    // Блокирующий wait в spawn_blocking дожидается именно этого PID.
+    let out = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("osascript")
+            .arg("-e")
+            .arg(&script)
+            .output()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(())
     } else {
