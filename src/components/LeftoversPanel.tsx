@@ -1,6 +1,6 @@
 /** Превью хвостов программы в ~/Library: список с чекбоксами, удаление выбранного. */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Dict } from "../i18n";
 import type { LeftoverEntry } from "../types";
 import { fmtSizeWith } from "../format";
@@ -15,6 +15,12 @@ type Props = {
 export function LeftoversPanel({ t, leftovers, onTrash, busy }: Props) {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const fmt = useMemo(() => fmtSizeWith(t), [t]);
+
+  // Сброс выбора после успешной уборки: иначе повторный клик снова
+  // дёргает бэкенд по уже удалённым путям (и парольные диалоги по кругу).
+  useEffect(() => {
+    setChecked(new Set());
+  }, [leftovers]);
 
   if (leftovers === null) {
     return <div className="conflict-body">{t.leftoversLoading}</div>;

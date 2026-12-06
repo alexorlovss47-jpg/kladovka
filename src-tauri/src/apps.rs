@@ -411,6 +411,12 @@ pub fn find_leftovers(bundle_id: &str) -> Vec<LeftoverEntry> {
 }
 
 /// Проверка пути хвоста перед удалением: под ~/Library, не сама Кладовка.
+///
+/// Контейнеры под ~/Library принадлежат пользователю, но часть из них
+/// (групповые контейнеры Apple, напр. com.apple.garageband10) отмечена
+/// SIP/TCC-флагами: обычный trash падает с «operation not permitted»,
+/// и это НЕ повод для admin-fallback — такие пути надо просто честно
+/// показать как недоступные (см. `trash_leftovers`).
 pub fn leftover_path_allowed(path: &Path, bundle_id: Option<&str>) -> bool {
     if bundle_id == Some(KLADOVKA_BUNDLE_ID) {
         return false;

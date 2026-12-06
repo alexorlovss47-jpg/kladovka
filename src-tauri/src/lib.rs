@@ -1079,8 +1079,11 @@ async fn privileged_trash(paths: &[PathBuf]) -> Result<(), String> {
 }
 
 fn is_permission_error(e: &str) -> bool {
+    // «operation not permitted» под ~/Library у Apple-контейнеров — это
+    // SIP/TCC, а не отсутствие прав владельца: admin там не поможет, а
+    // повторные парольные диалоги только бесят (найдено на GarageBand).
     let s = e.to_lowercase();
-    s.contains("permission") || s.contains("operation not permitted") || s.contains("denied")
+    s.contains("permission denied") || s.contains("denied")
 }
 
 /// Найти хвосты программы по bundle_id (Этап 2.1, только поиск).
@@ -1098,8 +1101,10 @@ async fn find_app_leftovers(bundle_id: String) -> Result<Vec<apps::LeftoverEntry
 ///
 /// Каждый путь перепроверяется: строго под ~/Library и не сама Кладовка.
 /// Чужие пути в списке отклоняются целиком — никаких частичных операций.
-/// При отказе по правам — тот же привилегированный fallback, что и у
-/// программы (Этап 2.2), с тем же гейтом путей.
+/// Привилегированный fallback здесь НЕ используем: хвосты принадлежат
+/// пользователю, а «operation not permitted» у Apple-контейнеров — это
+/// SIP/TCC (GarageBand), где пароль администратора не помогает и только
+/// порождает бесконечные диалоги. Ошибку возвращаем как есть.
 #[tauri::command]
 async fn trash_leftovers(paths: Vec<String>, bundle_id: Option<String>) -> Result<(), String> {
     let expanded: Vec<PathBuf> = paths.iter().map(|p| expand(p)).collect();
@@ -1123,7 +1128,6 @@ async fn trash_leftovers(paths: Vec<String>, bundle_id: Option<String>) -> Resul
     .map_err(|e| e.to_string())?;
     match res {
         Ok(()) => Ok(()),
-        Err(e) if is_permission_error(&e) => privileged_trash(&expanded).await,
         Err(e) => Err(e),
     }
 }
