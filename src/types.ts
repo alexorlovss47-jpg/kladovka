@@ -192,6 +192,15 @@ export type AppEntry = {
   icon: string | null;
 };
 
+/** Хвост программы в ~/Library (зеркалит LeftoverEntry из apps.rs). */
+export type LeftoverEntry = {
+  path: string;
+  source: string;
+  bytes: number;
+  files: number;
+  is_dir: boolean;
+};
+
 /** Быстрые фильтры поверх текущего каталога (без обхода дерева). */
 export type QuickFilter = {
   ext: string;

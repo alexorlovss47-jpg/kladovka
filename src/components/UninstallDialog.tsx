@@ -1,7 +1,8 @@
 /** Диалог подтверждения удаления программы в Корзину. */
 
 import type { Dict } from "../i18n";
-import type { AppEntry } from "../types";
+import type { AppEntry, LeftoverEntry } from "../types";
+import { LeftoversPanel } from "./LeftoversPanel";
 
 type Props = {
   t: Dict;
@@ -9,17 +10,29 @@ type Props = {
   /** null — нет ошибки; строка — текст отказа от бэкенда. */
   error: string | null;
   busy: boolean;
+  /** null — скан хвостов ещё не запускался/идёт. */
+  leftovers: LeftoverEntry[] | null;
   onConfirm: () => void;
   onCancel: () => void;
+  onTrashLeftovers: (paths: string[]) => void;
 };
 
-export function UninstallDialog({ t, app, error, busy, onConfirm, onCancel }: Props) {
+export function UninstallDialog({
+  t,
+  app,
+  error,
+  busy,
+  leftovers,
+  onConfirm,
+  onCancel,
+  onTrashLeftovers,
+}: Props) {
   const denied = !!error && /permission|недостаточно прав/i.test(error);
   return (
     // unslop-anything-ignore clickable-div
     <div className="modal-backdrop" onClick={busy ? undefined : onCancel}>
       {/* unslop-anything-ignore clickable-div */}
-      <div className="modal" onClick={(ev) => ev.stopPropagation()}>
+      <div className="modal uninstall-modal" onClick={(ev) => ev.stopPropagation()}>
         <div className="modal-title">{t.uninstallTitle}</div>
         <div className="conflict-body">
           {t.uninstallBody.replace("{name}", `«${app.name}»`)}
@@ -37,6 +50,8 @@ export function UninstallDialog({ t, app, error, busy, onConfirm, onCancel }: Pr
             {busy ? "…" : t.uninstallConfirm}
           </button>
         </div>
+        <div className="modal-title" style={{ marginTop: 16 }}>{t.leftoversTitle}</div>
+        <LeftoversPanel t={t} leftovers={leftovers} onTrash={onTrashLeftovers} busy={busy} />
       </div>
     </div>
   );

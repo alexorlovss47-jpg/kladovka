@@ -1029,6 +1029,49 @@ body,
   margin-top: 10px;
 }
 
+/* хвосты программ (этап 2.1) */
+.uninstall-modal {
+  width: 520px;
+  max-width: 92vw;
+  max-height: 82vh;
+  overflow: auto;
+}
+
+.leftovers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 240px;
+  overflow: auto;
+}
+
+.leftover-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.leftover-row:hover {
+  background: var(--bg);
+}
+
+.leftover-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.leftover-size {
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
 /* ---------- горячие клавиши ---------- */
 
 .shortcuts-modal {

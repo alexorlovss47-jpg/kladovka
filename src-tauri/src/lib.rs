@@ -1036,7 +1036,45 @@ async fn uninstall_app(path: String, bundle_id: Option<String>) -> Result<(), St
             use trash::macos::{DeleteMethod, TrashContextExtMacos};
             ctx.set_delete_method(DeleteMethod::NsFileManager);
         }
-        ctx.delete_all(std::slice::from_ref(&p)).map_err(|e| e.to_string())
+        ctx.delete_all(std::slice::from_ref(&p))
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Найти хвосты программы по bundle_id (Этап 2.1, только поиск).
+#[tauri::command]
+async fn find_app_leftovers(bundle_id: String) -> Result<Vec<apps::LeftoverEntry>, String> {
+    if bundle_id.trim().is_empty() {
+        return Err("нет bundle id".into());
+    }
+    tokio::task::spawn_blocking(move || apps::find_leftovers(&bundle_id))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Удалить хвосты программы в Корзину (Этап 2.1).
+///
+/// Каждый путь перепроверяется: строго под ~/Library и не сама Кладовка.
+/// Чужие пути в списке отклоняются целиком — никаких частичных операций.
+#[tauri::command]
+async fn trash_leftovers(paths: Vec<String>, bundle_id: Option<String>) -> Result<(), String> {
+    let expanded: Vec<PathBuf> = paths.iter().map(|p| expand(p)).collect();
+    for p in &expanded {
+        if !apps::leftover_path_allowed(p, bundle_id.as_deref()) {
+            return Err(format!("путь вне ~/Library: {}", p.display()));
+        }
+    }
+    tokio::task::spawn_blocking(move || {
+        #[allow(unused_mut)]
+        let mut ctx = trash::TrashContext::default();
+        #[cfg(target_os = "macos")]
+        {
+            use trash::macos::{DeleteMethod, TrashContextExtMacos};
+            ctx.set_delete_method(DeleteMethod::NsFileManager);
+        }
+        ctx.delete_all(&expanded).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1427,6 +1465,8 @@ pub fn run() {
             disk_info,
             list_apps_command,
             uninstall_app,
+            find_app_leftovers,
+            trash_leftovers,
             copy_paths,
             move_paths,
             list_ops,

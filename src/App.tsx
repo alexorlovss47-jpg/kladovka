@@ -28,7 +28,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { CreateDialog } from "./components/CreateDialog";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { UninstallDialog } from "./components/UninstallDialog";
-import type { AppEntry } from "./types";
+import type { AppEntry, LeftoverEntry } from "./types";
 import { OperationsPanel } from "./components/OperationsPanel";
 import { ContextMenu, type MenuTarget } from "./components/ContextMenu";
 import { PreviewPane } from "./components/PreviewPane";
@@ -72,6 +72,32 @@ export default function App() {
   const [menu, setMenu] = useState<MenuState>(null);
   const [newMenuPane, setNewMenuPane] = useState<string | null>(null);
   const [uninstall, setUninstall] = useState<{ app: AppEntry; error: string | null; busy: boolean } | null>(null);
+  const [leftovers, setLeftovers] = useState<LeftoverEntry[] | null>(null);
+
+  // Скан хвостов при открытии диалога удаления (этап 2.1).
+  useEffect(() => {
+    if (!uninstall) {
+      setLeftovers(null);
+      return;
+    }
+    const bid = uninstall.app.bundle_id;
+    if (!bid) {
+      setLeftovers([]);
+      return;
+    }
+    let cancelled = false;
+    setLeftovers(null);
+    invoke<LeftoverEntry[]>("find_app_leftovers", { bundleId: bid })
+      .then((r) => {
+        if (!cancelled) setLeftovers(r);
+      })
+      .catch(() => {
+        if (!cancelled) setLeftovers([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [uninstall?.app]);
 
   const confirmUninstall = useCallback(async () => {
     if (!uninstall || uninstall.busy) return;
@@ -85,6 +111,22 @@ export default function App() {
       setUninstall((u) => (u ? { ...u, busy: false, error: msg } : u));
     }
   }, [uninstall, reloadApps]);
+
+  const trashLeftovers = useCallback(
+    async (paths: string[]) => {
+      if (!uninstall || uninstall.busy) return;
+      setUninstall((u) => (u ? { ...u, busy: true } : u));
+      try {
+        await invoke("trash_leftovers", { paths, bundleId: uninstall.app.bundle_id });
+        setLeftovers((prev) => (prev ? prev.filter((l) => !paths.includes(l.path)) : prev));
+      } catch (err) {
+        setUninstall((u) => (u ? { ...u, busy: false, error: String(err) } : u));
+        return;
+      }
+      setUninstall((u) => (u ? { ...u, busy: false } : u));
+    },
+    [uninstall]
+  );
   const [showSettings, setShowSettings] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(() => shouldShowOnboarding(localStorage));
@@ -815,8 +857,10 @@ export default function App() {
             app={uninstall.app}
             error={uninstall.error}
             busy={uninstall.busy}
+            leftovers={leftovers}
             onConfirm={() => void confirmUninstall()}
             onCancel={() => setUninstall(null)}
+            onTrashLeftovers={(paths) => void trashLeftovers(paths)}
           />
         )}
       </main>

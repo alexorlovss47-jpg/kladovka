@@ -324,6 +324,104 @@ pub fn deletion_blocker(path: &Path, bundle_id: Option<&str>) -> Option<String> 
     None
 }
 
+/// Один «хвост» программы в ~/Library: путь, размер, число файлов.
+#[derive(Debug, Clone, Serialize)]
+pub struct LeftoverEntry {
+    pub path: String,
+    /// Имя каталога — человекопонятный лейбл источника.
+    pub source: String,
+    pub bytes: u64,
+    pub files: usize,
+    pub is_dir: bool,
+}
+
+/// Каталоги хвостов, привязанные к bundle_id.
+///
+/// Совпадение — СТРОГОЕ равенство имени bundle-id (case-insensitive),
+/// без префиксов: «com.example.app» не цепляет «com.example.apphelper».
+fn leftover_roots(home: &Path) -> Vec<&'static str> {
+    let _ = home;
+    vec![
+        "Library/Application Support",
+        "Library/Caches",
+        "Library/Containers",
+        "Library/Group Containers",
+        "Library/Preferences",
+        "Library/Logs",
+        "Library/Saved Application State",
+        "Library/LaunchAgents",
+        "Library/Cookies",
+        "Library/HTTPStorages",
+        "Library/WebKit",
+    ]
+}
+
+/// Список хвостов по bundle_id в заданном домашнем каталоге (для тестов).
+///
+/// Имена в Preferences — это `<bundle_id>.plist`, в LaunchAgents —
+/// `<bundle_id>.plist` / `<bundle_id>.*.plist`, в остальных — каталог с
+/// именем ровно bundle_id. Group Containers и Application Support часто
+/// общие на вендора — пользователь выбирает чекбоксами в диалоге.
+pub fn find_leftovers_in(home: &Path, bundle_id: &str) -> Vec<LeftoverEntry> {
+    let bid = bundle_id.to_lowercase();
+    let mut out: Vec<LeftoverEntry> = Vec::new();
+    for root in leftover_roots(home) {
+        let base = home.join(root);
+        let Ok(rd) = fs::read_dir(&base) else {
+            continue;
+        };
+        for item in rd.flatten() {
+            let name = item.file_name().to_string_lossy().to_string();
+            let matched = name.to_lowercase() == bid
+                || name.to_lowercase() == format!("{bid}.plist")
+                || name.to_lowercase().starts_with(&format!("{bid}."));
+            if !matched {
+                continue;
+            }
+            let path = item.path();
+            let is_dir = item.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            let (bytes, files) = if is_dir {
+                let sz = crate::extras::folder_size(&path).ok();
+                (
+                    sz.as_ref().map(|s| s.bytes).unwrap_or(0),
+                    sz.as_ref().map(|s| s.files).unwrap_or(0),
+                )
+            } else {
+                (fs::metadata(&path).map(|m| m.len()).unwrap_or(0), 1)
+            };
+            out.push(LeftoverEntry {
+                path: path.to_string_lossy().to_string(),
+                source: name,
+                bytes,
+                files,
+                is_dir,
+            });
+        }
+    }
+    out.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+    out
+}
+
+/// Хвосты программы в реальном ~/Library.
+pub fn find_leftovers(bundle_id: &str) -> Vec<LeftoverEntry> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    find_leftovers_in(&home, bundle_id)
+}
+
+/// Проверка пути хвоста перед удалением: под ~/Library, не сама Кладовка.
+pub fn leftover_path_allowed(path: &Path, bundle_id: Option<&str>) -> bool {
+    if bundle_id == Some(KLADOVKA_BUNDLE_ID) {
+        return false;
+    }
+    let Some(home) = dirs::home_dir() else {
+        return false;
+    };
+    let lib = home.join("Library");
+    path.starts_with(&lib) && path != lib && path.file_name().is_some()
+}
+
 /// Собрать список установленных программ.
 ///
 /// Ошибки чтения отдельного бандла молча пропускаются: половина системных
@@ -583,6 +681,63 @@ mod tests {
             "Kladovka.app с чужим bundle id должна блокироваться: {:?}",
             outcome_other
         );
+    }
+
+    #[test]
+    fn leftovers_match_exact_bundle_id_only() {
+        let sb = Sandbox::new("leftovers");
+        let bid = "com.example.myapp";
+        // Корректные хвосты.
+        let cache = sb.path().join("Library/Caches").join(bid);
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join("data.bin"), b"12345").unwrap();
+        let prefs = sb.path().join("Library/Preferences");
+        fs::create_dir_all(&prefs).unwrap();
+        fs::write(prefs.join(format!("{bid}.plist")), b"x").unwrap();
+        let agent = sb.path().join("Library/LaunchAgents");
+        fs::create_dir_all(&agent).unwrap();
+        fs::write(agent.join(format!("{bid}.agent.plist")), b"x").unwrap();
+        // Чужой префикс — не должен попасть.
+        let other = sb
+            .path()
+            .join("Library/Caches")
+            .join("com.example.myapphelper");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("data.bin"), b"evil").unwrap();
+        // Совсем чужое.
+        let alien = sb.path().join("Library/Caches").join("com.other.app");
+        fs::create_dir_all(&alien).unwrap();
+        fs::write(alien.join("data.bin"), b"evil").unwrap();
+
+        let got = find_leftovers_in(sb.path(), bid);
+        let paths: Vec<&str> = got.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(got.len(), 3, "ожидались ровно 3 хвоста: {:?}", paths);
+        assert!(paths.iter().any(|p| p.contains("Library/Caches")));
+        assert!(paths.iter().any(|p| p.contains("Library/Preferences")));
+        assert!(paths.iter().any(|p| p.contains("LaunchAgents")));
+        assert!(
+            paths
+                .iter()
+                .all(|p| !p.contains("myapphelper") && !p.contains("com.other"))
+        );
+    }
+
+    #[test]
+    fn leftovers_empty_for_unknown_bundle() {
+        let sb = Sandbox::new("leftovers-empty");
+        assert!(find_leftovers_in(sb.path(), "com.nonexistent.app").is_empty());
+    }
+
+    #[test]
+    fn leftover_path_allowed_only_under_library() {
+        let bad = Path::new("/etc/passwd");
+        assert!(!leftover_path_allowed(bad, Some("com.example.myapp")));
+        let home = dirs::home_dir().expect("нет домашней папки");
+        let good = home.join("Library/Caches/com.example.myapp");
+        assert!(leftover_path_allowed(&good, Some("com.example.myapp")));
+        assert!(!leftover_path_allowed(&good, Some(KLADOVKA_BUNDLE_ID)));
+        let lib = home.join("Library");
+        assert!(!leftover_path_allowed(&lib, Some("com.example.myapp")));
     }
 
     #[test]
