@@ -582,14 +582,17 @@ pub fn privileged_trash_script(paths: &[PathBuf]) -> String {
     // попытаться выполнить по очереди — падение одного защищённого
     // контейнера не должно отменять остальные хвосты (как раньше одна
     // операция целиком возвращала ошибку, и пользователь повторял ввод).
-    // Успешно перенесённые пути печатаются в stdout по одному на строку
-    // после маркера, чтобы вызывающий код мог честно разделить успех/отказ.
+    // Успешно перенесённые пути печатаются в stdout по одному на строку,
+    // неудачные — тоже в stdout, но с префиксом FAILED. Оба потока обязаны
+    // идти в stdout: AppleScript `do shell script` при успешном завершении
+    // молча выбрасывает shell-stderr, поэтому прежний `>&2` терял FAILED —
+    // Disk Speed Test 06.12: root-`mv` падал, а парсер видел пустой результат.
     let moves = paths
         .iter()
         .map(|p| {
             let q = shell_quote(&p.to_string_lossy());
             format!(
-                "if mv -f {q} ~/.Trash/ 2>/dev/null; then printf '%s\\n' {q}; else printf 'FAILED %s\\n' {q} >&2; fi"
+                "if mv -f {q} ~/.Trash/ 2>/dev/null; then printf '%s\\n' {q}; else printf 'FAILED %s\\n' {q}; fi"
             )
         })
         .collect::<Vec<_>>()
@@ -1045,6 +1048,16 @@ mod tests {
         );
         // Группа обрабатывается одним привилегированным вызовом.
         assert_eq!(script.matches("do shell script").count(), 1, "script: {script}");
+        // Регрессия Disk Speed Test 06.12: FAILED уходил в shell-stderr,
+        // который AppleScript `do shell script` выбрасывает при успехе.
+        assert!(
+            !script.contains(">&2"),
+            "FAILED нельзя прятать в stderr: {script}"
+        );
+        assert!(
+            script.contains("printf 'FAILED %s\\n'"),
+            "FAILED должен печататься в stdout: {script}"
+        );
     }
 
     #[test]

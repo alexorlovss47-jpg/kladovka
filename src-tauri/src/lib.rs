@@ -1239,6 +1239,62 @@ async fn remove_app_group(
     Ok(outcome)
 }
 
+/// Разобрать вывод привилегированного скрипта в RemovalOutcome.
+///
+/// Протокол: успешный путь — строка пути; неудачный — строка `FAILED <path>`.
+/// Всё приходит в stdout `osascript`: AppleScript `do shell script` при
+/// успешном завершении выбрасывает shell-stderr (проверено 06.12.2026),
+/// поэтому FAILED больше нельзя прятать в `>&2`. Для совместимости также
+/// читаем stderr `osascript`: при ненулевом статусе AppleScript складывает
+/// текст ошибки именно туда одной строкой вида `0:N: execution error: …`.
+fn parse_privileged_output(stdout: &str, stderr: &str, success: bool) -> RemovalOutcome {
+    let mut outcome = empty_removal_outcome();
+    // AppleScript отдаёт строки через \r\n; str::lines() режет и \r, и \n,
+    // но trim() дополнительно страхует от хвостового \r на старых macOS.
+    for line in stdout.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(path) = line.strip_prefix("FAILED ") {
+            classify_failed_path(&mut outcome, Path::new(path.trim()));
+        } else {
+            outcome.removed.push(line.to_string());
+        }
+    }
+    // Старый/альтернативный путь: FAILED мог прийти в stderr osascript.
+    for line in stderr.lines() {
+        let line = line.trim();
+        if let Some(path) = line.strip_prefix("FAILED ") {
+            classify_failed_path(&mut outcome, Path::new(path.trim()));
+        }
+    }
+    // Ненулевой статус: stdout уже не является надёжным доказательством —
+    // фронт получит честную ошибку, а фактическое состояние перепроверит скан.
+    // Но FAILED-строки, успевшие прийти в stdout/stderr, сохраняем: это
+    // единственный способ показать protected-container при отмене/ошибке.
+    if !success {
+        let err = stderr
+            .trim()
+            .lines()
+            .find(|l| !l.trim().starts_with("FAILED "))
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        outcome.error = Some(if err.is_empty() {
+            "привилегированный перенос в Корзину не удался".into()
+        } else {
+            err
+        });
+    } else if !outcome.failed.is_empty() {
+        outcome.error = Some(format!(
+            "Не удалось убрать всё: {}",
+            outcome.failed.join("; ")
+        ));
+    }
+    outcome
+}
+
 /// Привилегированное перемещение в Корзину (Этап 2.2).
 ///
 /// Системный диалог пароля, затем `mv` в ~/.Trash. Каждый путь проходит
@@ -1272,39 +1328,7 @@ async fn privileged_trash(paths: &[PathBuf]) -> Result<RemovalOutcome, String> {
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let mut outcome = empty_removal_outcome();
-    for line in stdout.lines() {
-        let line = line.trim();
-        if !line.is_empty() {
-            outcome.removed.push(line.to_string());
-        }
-    }
-    for line in stderr.lines() {
-        let line = line.trim();
-        if let Some(path) = line.strip_prefix("FAILED ") {
-            // Root-`mv` по containermanagerd-контейнеру всё равно получает
-            // EPERM. Такой путь должен вернуться как protected: иначе фронт
-            // покажет generic partial/error вместо явного предупреждения.
-            classify_failed_path(&mut outcome, Path::new(path));
-        }
-    }
-    // osascript может вернуть ненулевой статус из-за отменённого диалога или
-    // общей ошибки shell. Тогда stdout уже не является надёжным доказательством;
-    // фронт получит честную ошибку, а фактическое состояние перепроверит скан.
-    if !out.status.success() {
-        let err = stderr.trim().lines().find(|l| !l.starts_with("FAILED ")).unwrap_or("").trim().to_string();
-        outcome.error = Some(if err.is_empty() {
-            "привилегированный перенос в Корзину не удался".into()
-        } else {
-            err
-        });
-    } else if !outcome.failed.is_empty() {
-        outcome.error = Some(format!(
-            "Не удалось убрать всё: {}",
-            outcome.failed.join("; ")
-        ));
-    }
-    Ok(outcome)
+    Ok(parse_privileged_output(&stdout, &stderr, out.status.success()))
 }
 
 fn is_permission_error(e: &str) -> bool {
@@ -2198,6 +2222,42 @@ mod tests {
         classify_failed_path(&mut outcome, &path);
         classify_failed_path(&mut outcome, &path);
         assert_eq!(outcome.protected_paths.len(), 1);
+    }
+
+
+    #[test]
+    fn parse_privileged_output_читает_failed_из_stdout_как_applescript() {
+        // Реальный вывод `do shell script`: строки через \r\n, shell-stderr
+        // при успехе потерян — FAILED обязан лежать в stdout. Контейнер
+        // DiskSpeedTest уходит в protected, обычный путь — в failed.
+        let home = std::env::var("HOME").unwrap_or_default();
+        let stdout = format!(
+            "{home}/Applications/Foo.app\r\nFAILED {home}/Library/Containers/com.blackmagic-design.DiskSpeedTest\r\nFAILED {home}/Library/Caches/com.example.app\r\n"
+        );
+        let outcome = parse_privileged_output(&stdout, "", true);
+        assert_eq!(outcome.removed, vec![format!("{home}/Applications/Foo.app")]);
+        assert_eq!(
+            outcome.protected_paths,
+            vec![format!("{home}/Library/Containers/com.blackmagic-design.DiskSpeedTest")]
+        );
+        assert_eq!(
+            outcome.failed,
+            vec![format!("{home}/Library/Caches/com.example.app")]
+        );
+        assert!(outcome.error.is_some());
+    }
+
+    #[test]
+    fn parse_privileged_output_читает_failed_и_из_stderr() {
+        // Совместимость: если FAILED всё же пришёл в stderr osascript
+        // (ненулевой статус/старая форма), не теряем protected-путь.
+        let home = std::env::var("HOME").unwrap_or_default();
+        let stderr = format!(
+            "FAILED {home}/Library/Group Containers/group.com.example.app\n"
+        );
+        let outcome = parse_privileged_output("", &stderr, false);
+        assert_eq!(outcome.protected_paths.len(), 1);
+        assert!(outcome.error.is_some());
     }
 
     #[test]
