@@ -1121,12 +1121,12 @@ async fn find_app_leftovers(bundle_id: String) -> Result<Vec<apps::LeftoverEntry
 /// Каждый путь перепроверяется: строго под ~/Library и не сама Кладовка.
 /// Чужие пути в списке отклоняются целиком — никаких частичных операций.
 ///
-/// Контейнеры приложений под ~/Library (напр. Sorted) обычный trash
-/// отклоняет с 513 «don’t have permission to access it» — это TCC-защита
-/// контейнера, а не владелец. По повторному нажатию пользователя пробуем
-/// привилегированный перенос в Корзину (тот же гейт `privileged_path_safe`).
-/// Настоящий SIP («operation not permitted», GarageBand) админом не лечится —
-/// такую ошибку возвращаем как есть, без лишних парольных диалогов.
+/// Зарегистрированные containermanagerd-контейнеры (AI Chatbot и т.п.)
+/// не переименовываются НИКАКИМ процессом, даже root: `mv` падает с
+/// «Operation not permitted». Пароль там бесполезен — возвращаем честную
+/// ошибку с путём, фронт покажет «защищено системой» и кнопку в Finder.
+/// Обычный trash остаётся первым путём: файловые хвосты (Caches,
+/// Preferences и т.п.) уезжают без пароля, как раньше.
 #[tauri::command]
 async fn trash_leftovers(paths: Vec<String>, bundle_id: Option<String>) -> Result<(), String> {
     let expanded: Vec<PathBuf> = paths.iter().map(|p| expand(p)).collect();
@@ -1150,7 +1150,6 @@ async fn trash_leftovers(paths: Vec<String>, bundle_id: Option<String>) -> Resul
     .map_err(|e| e.to_string())?;
     match res {
         Ok(()) => Ok(()),
-        Err(e) if is_permission_error(&e) => privileged_trash(&expanded).await,
         Err(e) => Err(e),
     }
 }

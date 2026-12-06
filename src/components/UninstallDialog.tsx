@@ -1,5 +1,6 @@
 /** Диалог подтверждения удаления программы в Корзину. */
 
+import { invoke } from "@tauri-apps/api/core";
 import type { Dict } from "../i18n";
 import type { AppEntry, LeftoverEntry } from "../types";
 import { LeftoversPanel } from "./LeftoversPanel";
@@ -33,7 +34,9 @@ export function UninstallDialog({
   const denied = !!error && /permission|недостаточно прав/i.test(error);
   const needsAdmin = app.path.startsWith("/Applications/");
   const protectedLeftovers =
-    !!error && /permission|недостаточно прав|protected|защищен/i.test(error);
+    !!error &&
+    (/permission|недостаточно прав|protected|защищен|operation not permitted/i.test(error) ||
+      (leftovers?.some((l) => l.path.includes("/Containers/")) ?? false));
   return (
     // unslop-anything-ignore clickable-div
     <div className="modal-backdrop" onClick={busy ? undefined : onCancel}>
@@ -69,7 +72,20 @@ export function UninstallDialog({
         )}
         <div className="modal-title" style={{ marginTop: 16 }}>{t.leftoversTitle}</div>
         {protectedLeftovers && (
-          <div className="conflict-warn">{t.leftoversProtected}</div>
+          <div className="conflict-warn">
+            {t.leftoversProtected}{" "}
+            <button
+              className="act"
+              onClick={() => {
+                const c = leftovers?.find((l) => l.path.includes("/Containers/"));
+                if (c) {
+                  void invoke("reveal_path", { path: c.path }).catch(() => undefined);
+                }
+              }}
+            >
+              {t.leftoversReveal}
+            </button>
+          </div>
         )}
         <LeftoversPanel t={t} leftovers={leftovers} onTrash={onTrashLeftovers} busy={busy} onClose={onCancel} />
       </div>
