@@ -28,7 +28,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { CreateDialog } from "./components/CreateDialog";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { UninstallDialog } from "./components/UninstallDialog";
-import type { AppEntry, LeftoverEntry } from "./types";
+import type { AppEntry, LeftoverEntry, RemovalOutcome } from "./types";
 import { OperationsPanel } from "./components/OperationsPanel";
 import { ContextMenu, type MenuTarget } from "./components/ContextMenu";
 import { PreviewPane } from "./components/PreviewPane";
@@ -71,8 +71,11 @@ export default function App() {
   const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
   const [menu, setMenu] = useState<MenuState>(null);
   const [newMenuPane, setNewMenuPane] = useState<string | null>(null);
-  const [uninstall, setUninstall] = useState<{ app: AppEntry; error: string | null; busy: boolean; done: boolean } | null>(null);
+  const [uninstall, setUninstall] = useState<{ app: AppEntry; error: string | null; busy: boolean; done: boolean; partial: boolean } | null>(null);
   const [leftovers, setLeftovers] = useState<LeftoverEntry[] | null>(null);
+  // Выбранные хвосты живут здесь, а не в панели: главная кнопка диалога
+  // убирает приложение и отмеченные хвосты одним групповым запросом.
+  const [checkedLeftovers, setCheckedLeftovers] = useState<Set<string>>(new Set());
 
   // Скан хвостов при открытии диалога удаления (этап 2.1).
   useEffect(() => {
@@ -87,6 +90,7 @@ export default function App() {
     }
     let cancelled = false;
     setLeftovers(null);
+    setCheckedLeftovers(new Set());
     invoke<LeftoverEntry[]>("find_app_leftovers", { bundleId: bid })
       .then((r) => {
         if (!cancelled) setLeftovers(r);
@@ -99,20 +103,86 @@ export default function App() {
     };
   }, [uninstall?.app]);
 
+  const toggleLeftover = useCallback((path: string) => {
+    setCheckedLeftovers((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }, []);
+
+  const checkAllLeftovers = useCallback(() => {
+    setCheckedLeftovers((prev) => {
+      if (!leftovers || leftovers.length === 0) return prev;
+      const allChecked = leftovers.every((l) => prev.has(l.path));
+      return allChecked ? new Set<string>() : new Set(leftovers.map((l) => l.path));
+    });
+  }, [leftovers]);
+
+  // Один проход после любого группового удаления: реально убранное уходит
+  // из списка И из выбора, остаток остаётся отмеченным для повторной попытки.
+  const applyOutcome = useCallback((outcome: RemovalOutcome | null, requested: string[]) => {
+    const removed = new Set(outcome?.removed ?? []);
+    setLeftovers((prev) => (prev ? prev.filter((l) => !removed.has(l.path)) : prev));
+    setCheckedLeftovers((prev) => {
+      const next = new Set<string>();
+      for (const path of prev) {
+        if (!removed.has(path) && requested.includes(path)) next.add(path);
+      }
+      return next;
+    });
+  }, []);
+
   const confirmUninstall = useCallback(async () => {
     if (!uninstall || uninstall.busy) return;
-    setUninstall((u) => (u ? { ...u, busy: true } : u));
+    const appPath = uninstall.app.path;
+    const bid = uninstall.app.bundle_id;
+    const selected = [...checkedLeftovers].filter((path) =>
+      (leftovers ?? []).some((l) => l.path === path),
+    );
+    setUninstall((u) => (u ? { ...u, busy: true, error: null } : u));
     try {
-      await invoke("uninstall_app", { path: uninstall.app.path, bundleId: uninstall.app.bundle_id });
-      // Диалог НЕ закрываем: пересканируем хвосты, чтобы их можно было
-      // убрать в том же окне (раньше после программы хвосты «висели»).
-      setUninstall((u) => (u ? { ...u, busy: false, done: true, error: null } : u));
-      reloadApps();
-      const bid = uninstall.app.bundle_id;
+      // Сначала приложение: если оно root-owned, backend сам покажет один
+      // admin-диалог. Затем хвосты одним групповым вызовом — второй диалог
+      // появится только если часть хвостов реально потребовала прав.
+      const appOutcome = await invoke<RemovalOutcome>("uninstall_app", {
+        path: appPath,
+        bundleId: bid,
+      });
+      const appRemoved = appOutcome.removed.includes(appPath);
+      let outcome: RemovalOutcome | null = null;
+      if (selected.length > 0) {
+        outcome = await invoke<RemovalOutcome>("trash_leftovers", {
+          paths: selected,
+          bundleId: bid,
+        });
+      }
+      applyOutcome(outcome, selected);
+      const failed = [...(appRemoved ? [] : [appPath]), ...(outcome?.failed ?? [])];
+      const partial = failed.length > 0;
+      setUninstall((u) =>
+        u
+          ? {
+              ...u,
+              busy: false,
+              done: appRemoved,
+              partial,
+              error: outcome?.error ?? appOutcome.error ?? null,
+            }
+          : u,
+      );
+      if (appRemoved) reloadApps();
       if (bid) {
         try {
           const fresh = await invoke<LeftoverEntry[]>("find_app_leftovers", { bundleId: bid });
           setLeftovers(fresh);
+          setCheckedLeftovers((prev) => {
+            const alive = new Set(fresh.map((l) => l.path));
+            const next = new Set<string>();
+            for (const path of prev) if (alive.has(path)) next.add(path);
+            return next;
+          });
         } catch {
           /* скан не критичен — список останется как был */
         }
@@ -121,22 +191,28 @@ export default function App() {
       const msg = String(err);
       setUninstall((u) => (u ? { ...u, busy: false, error: msg } : u));
     }
-  }, [uninstall, reloadApps]);
+  }, [uninstall, checkedLeftovers, leftovers, applyOutcome, reloadApps]);
 
   const trashLeftovers = useCallback(
     async (paths: string[]) => {
       if (!uninstall || uninstall.busy) return;
-      setUninstall((u) => (u ? { ...u, busy: true } : u));
+      setUninstall((u) => (u ? { ...u, busy: true, error: null } : u));
       try {
-        await invoke("trash_leftovers", { paths, bundleId: uninstall.app.bundle_id });
-        setLeftovers((prev) => (prev ? prev.filter((l) => !paths.includes(l.path)) : prev));
+        const outcome = await invoke<RemovalOutcome>("trash_leftovers", {
+          paths,
+          bundleId: uninstall.app.bundle_id,
+        });
+        applyOutcome(outcome, paths);
+        setUninstall((u) =>
+          u
+            ? { ...u, busy: false, error: outcome.error ?? null, partial: outcome.failed.length > 0 }
+            : u,
+        );
       } catch (err) {
         setUninstall((u) => (u ? { ...u, busy: false, error: String(err) } : u));
-        return;
       }
-      setUninstall((u) => (u ? { ...u, busy: false } : u));
     },
-    [uninstall]
+    [uninstall, applyOutcome]
   );
   const [showSettings, setShowSettings] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -515,7 +591,7 @@ export default function App() {
         onRemoveFavorite={favs.removeFavorite}
         onLaunchApp={(path) => invoke("open_path", { path }).catch(() => {})}
         onRevealApp={(path) => invoke("reveal_path", { path }).catch(() => {})}
-        onUninstallApp={(app) => setUninstall({ app, error: null, busy: false, done: false })}
+        onUninstallApp={(app) => setUninstall({ app, error: null, busy: false, done: false, partial: false })}
       />
 
       <main className="main">
@@ -869,7 +945,11 @@ export default function App() {
             error={uninstall.error}
             busy={uninstall.busy}
             done={uninstall.done}
+            partial={uninstall.partial}
             leftovers={leftovers}
+            checkedLeftovers={checkedLeftovers}
+            onToggleLeftover={toggleLeftover}
+            onCheckAllLeftovers={checkAllLeftovers}
             onConfirm={() => void confirmUninstall()}
             onCancel={() => setUninstall(null)}
             onTrashLeftovers={(paths) => void trashLeftovers(paths)}

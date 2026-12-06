@@ -482,13 +482,26 @@ pub fn privileged_trash_script(paths: &[PathBuf]) -> String {
     // Каждый путь квотится ОТДЕЛЬНО: склейка в один quoted-аргумент
     // превращает N путей в одно несуществующее имя с пробелами —
     // `mv` падал с «No such file» даже после верного пароля (0.2.4).
-    let quoted = paths
+    //
+    // Один привилегированный `do shell script` на ВСЮ группу: macOS покажет
+    // ровно один диалог авторизации, а внутри shell отдельные `mv` можно
+    // попытаться выполнить по очереди — падение одного защищённого
+    // контейнера не должно отменять остальные хвосты (как раньше одна
+    // операция целиком возвращала ошибку, и пользователь повторял ввод).
+    // Успешно перенесённые пути печатаются в stdout по одному на строку
+    // после маркера, чтобы вызывающий код мог честно разделить успех/отказ.
+    let moves = paths
         .iter()
-        .map(|p| shell_quote(&p.to_string_lossy()))
+        .map(|p| {
+            let q = shell_quote(&p.to_string_lossy());
+            format!(
+                "if mv -f {q} ~/.Trash/ 2>/dev/null; then printf '%s\\n' {q}; else printf 'FAILED %s\\n' {q} >&2; fi"
+            )
+        })
         .collect::<Vec<_>>()
-        .join(" ");
+        .join("; ");
     format!(
-        "do shell script \"mkdir -p ~/.Trash && mv -f {quoted} ~/.Trash/\" with administrator privileges"
+        "do shell script \"mkdir -p ~/.Trash; {moves}\" with administrator privileges"
     )
 }
 
@@ -845,12 +858,16 @@ mod tests {
         ];
         let script = privileged_trash_script(&paths);
         assert!(script.contains("'/Users/x/Library/Containers/com.a'"), "script: {script}");
-        assert!(script.contains("' '/Users/x/Library/Containers/com.b'") || script.contains("'/Users/x/Library/Containers/com.b'"), "script: {script}");
+        assert!(script.contains("'/Users/x/Library/Containers/com.b'"), "script: {script}");
         assert!(script.contains("'/Users/x/Library/Containers/com.c'"), "script: {script}");
+        // Каждый путь — свой отдельный mv, а не один mv со всеми аргументами.
+        assert_eq!(script.matches("mv -f").count(), 3, "script: {script}");
         assert!(
-            !script.contains("com.a /Users"),
-            "пути склеились в один аргумент: {script}"
+            !script.contains("mv -f '/Users/x/Library/Containers/com.a' '/Users/x/Library/Containers/com.b'"),
+            "пути склеились в один mv: {script}"
         );
+        // Группа обрабатывается одним привилегированным вызовом.
+        assert_eq!(script.matches("do shell script").count(), 1, "script: {script}");
     }
 
     #[test]

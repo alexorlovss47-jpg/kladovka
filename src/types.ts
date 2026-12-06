@@ -192,6 +192,13 @@ export type AppEntry = {
   icon: string | null;
 };
 
+/** Итог группового удаления (зеркалит RemovalOutcome из lib.rs). */
+export type RemovalOutcome = {
+  removed: string[];
+  failed: string[];
+  error: string | null;
+};
+
 /** Хвост программы в ~/Library (зеркалит LeftoverEntry из apps.rs). */
 export type LeftoverEntry = {
   path: string;

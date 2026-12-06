@@ -1022,29 +1022,52 @@ async fn reveal_path(path: String) -> Result<(), String> {
 /// восстановимо из Корзины. При отказе ФС (root-owned бандл) — Этап 2.2:
 /// привилегированный fallback через системный запрос пароля.
 #[tauri::command]
-async fn uninstall_app(path: String, bundle_id: Option<String>) -> Result<(), String> {
+async fn uninstall_app(path: String, bundle_id: Option<String>) -> Result<RemovalOutcome, String> {
     let p = expand(&path);
     if let Some(reason) = apps::deletion_blocker(&p, bundle_id.as_deref()) {
         return Err(reason);
     }
-    let p2 = p.clone();
-    let res = tokio::task::spawn_blocking(move || {
-        #[allow(unused_mut)]
-        let mut ctx = trash::TrashContext::default();
-        #[cfg(target_os = "macos")]
-        {
-            use trash::macos::{DeleteMethod, TrashContextExtMacos};
-            ctx.set_delete_method(DeleteMethod::NsFileManager);
+    // Сначала пробуем обычный путь. Если macOS отказала именно из-за прав —
+    // только тогда ОДИН системный admin-диалог на bundle целиком.
+    match native_trash_one(&p) {
+        Ok(()) => {
+            let mut outcome = empty_removal_outcome();
+            outcome.removed.push(p.to_string_lossy().into_owned());
+            Ok(outcome)
         }
-        ctx.delete_all(std::slice::from_ref(&p2))
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    match res {
-        Ok(()) => Ok(()),
-        Err(e) if is_permission_error(&e) => privileged_trash(&[p]).await,
+        Err(e) if is_permission_error(&e) => privileged_trash(std::slice::from_ref(&p)).await,
         Err(e) => Err(e),
+    }
+}
+
+/// Отдельный `TrashContext` на каждую операцию: native NSFileManager сам
+/// по одному вызывает Finder, поэтому обычные пути не ходят через root.
+fn native_trash_one(path: &Path) -> Result<(), String> {
+    #[allow(unused_mut)]
+    let mut ctx = trash::TrashContext::default();
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        ctx.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    ctx.delete_all([path])
+        .map_err(|e| e.to_string())
+}
+
+/// Результат группового удаления: что реально уехало в Корзину, а что
+/// осталось (защищённые контейнеры и т.п.). Один отказ не прячет успехи.
+#[derive(Debug, Clone, Serialize)]
+struct RemovalOutcome {
+    removed: Vec<String>,
+    failed: Vec<String>,
+    error: Option<String>,
+}
+
+fn empty_removal_outcome() -> RemovalOutcome {
+    RemovalOutcome {
+        removed: Vec::new(),
+        failed: Vec::new(),
+        error: None,
     }
 }
 
@@ -1053,7 +1076,12 @@ async fn uninstall_app(path: String, bundle_id: Option<String>) -> Result<(), St
 /// Системный диалог пароля, затем `mv` в ~/.Trash. Каждый путь проходит
 /// `privileged_path_safe` ДО построения скрипта; расхождение имён или
 /// кавычки в пути режут операцию целиком.
-async fn privileged_trash(paths: &[PathBuf]) -> Result<(), String> {
+///
+/// Вся группа идёт ОДНИМ `do shell script … with administrator privileges`,
+/// поэтому macOS показывает один диалог авторизации. Внутри shell каждый
+/// путь переносится своим `mv`: отказ одного защищённого контейнера не
+/// отменяет остальные элементы группы.
+async fn privileged_trash(paths: &[PathBuf]) -> Result<RemovalOutcome, String> {
     for p in paths {
         if !apps::privileged_path_safe(p) {
             return Err(format!("путь не прошёл проверку безопасности: {}", p.display()));
@@ -1073,16 +1101,39 @@ async fn privileged_trash(paths: &[PathBuf]) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(if err.is_empty() {
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let mut outcome = empty_removal_outcome();
+    for line in stdout.lines() {
+        let line = line.trim();
+        if !line.is_empty() {
+            outcome.removed.push(line.to_string());
+        }
+    }
+    for line in stderr.lines() {
+        let line = line.trim();
+        if let Some(path) = line.strip_prefix("FAILED ") {
+            outcome.failed.push(path.to_string());
+        }
+    }
+    // osascript может вернуть ненулевой статус из-за отменённого диалога или
+    // общей ошибки shell. Тогда stdout уже не является надёжным доказательством;
+    // фронт получит честную ошибку, а фактическое состояние перепроверит скан.
+    if !out.status.success() {
+        let err = stderr.trim().lines().find(|l| !l.starts_with("FAILED ")).unwrap_or("").trim().to_string();
+        outcome.error = Some(if err.is_empty() {
             "привилегированный перенос в Корзину не удался".into()
         } else {
             err
-        })
+        });
+    } else if !outcome.failed.is_empty() {
+        outcome.error = Some(format!(
+            "Не удалось убрать всё: {}",
+            outcome.failed.join("; ")
+        ));
     }
+    Ok(outcome)
 }
 
 fn is_permission_error(e: &str) -> bool {
@@ -1128,30 +1179,61 @@ async fn find_app_leftovers(bundle_id: String) -> Result<Vec<apps::LeftoverEntry
 /// Обычный trash остаётся первым путём: файловые хвосты (Caches,
 /// Preferences и т.п.) уезжают без пароля, как раньше.
 #[tauri::command]
-async fn trash_leftovers(paths: Vec<String>, bundle_id: Option<String>) -> Result<(), String> {
+async fn trash_leftovers(paths: Vec<String>, bundle_id: Option<String>) -> Result<RemovalOutcome, String> {
     let expanded: Vec<PathBuf> = paths.iter().map(|p| expand(p)).collect();
     for p in &expanded {
         if !apps::leftover_path_allowed(p, bundle_id.as_deref()) {
             return Err(format!("путь вне ~/Library: {}", p.display()));
         }
     }
-    let expanded2 = expanded.clone();
-    let res = tokio::task::spawn_blocking(move || {
-        #[allow(unused_mut)]
-        let mut ctx = trash::TrashContext::default();
-        #[cfg(target_os = "macos")]
-        {
-            use trash::macos::{DeleteMethod, TrashContextExtMacos};
-            ctx.set_delete_method(DeleteMethod::NsFileManager);
+
+    let mut outcome = empty_removal_outcome();
+    // Native trash пробуем ПО ОДНОМУ: batch `delete_all` на первой ошибке
+    // теряет остальные пути, и пользователь снова жмёт «убрать» — а для
+    // привилегированных хвостов это повторный системный диалог.
+    // Успешные пути фиксируем сразу; отказы собираем списком.
+    let mut needs_privileged: Vec<PathBuf> = Vec::new();
+    for p in &expanded {
+        match native_trash_one(p) {
+            Ok(()) => outcome.removed.push(p.to_string_lossy().into_owned()),
+            Err(e) if is_permission_error(&e) => needs_privileged.push(p.clone()),
+            Err(e) => {
+                outcome.failed.push(p.to_string_lossy().into_owned());
+                if outcome.error.is_none() {
+                    outcome.error = Some(e);
+                }
+            }
         }
-        ctx.delete_all(&expanded2).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    match res {
-        Ok(()) => Ok(()),
-        Err(e) => Err(e),
     }
+
+    // Одним групповым привилегированным запросом переносим все оставшиеся
+    // permission-отказные хвосты, а не по одному на каждый клик.
+    if !needs_privileged.is_empty() {
+        match privileged_trash(&needs_privileged).await {
+            Ok(group) => {
+                outcome.removed.extend(group.removed);
+                outcome.failed.extend(group.failed);
+                if outcome.error.is_none() {
+                    outcome.error = group.error;
+                }
+            }
+            Err(e) => {
+                outcome.failed.extend(
+                    needs_privileged
+                        .iter()
+                        .map(|p| p.to_string_lossy().into_owned()),
+                );
+                outcome.error.get_or_insert(e);
+            }
+        }
+    }
+    if outcome.error.is_none() && !outcome.failed.is_empty() {
+        outcome.error = Some(format!(
+            "Не удалось убрать всё: {}",
+            outcome.failed.join("; ")
+        ));
+    }
+    Ok(outcome)
 }
 
 // ---------- дополнительные возможности (Этап 6) ----------

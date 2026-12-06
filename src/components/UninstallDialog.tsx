@@ -13,8 +13,14 @@ type Props = {
   busy: boolean;
   /** Программа уже в Корзине: диалог остаётся открытым ради хвостов. */
   done: boolean;
+  /** Часть групповой операции не убралась: честно говорим об остатке. */
+  partial: boolean;
   /** null — скан хвостов ещё не запускался/идёт. */
   leftovers: LeftoverEntry[] | null;
+  /** Выбранные хвосты: родитель держит состояние, панель только отображает. */
+  checkedLeftovers: Set<string>;
+  onToggleLeftover: (path: string) => void;
+  onCheckAllLeftovers: () => void;
   onConfirm: () => void;
   onCancel: () => void;
   onTrashLeftovers: (paths: string[]) => void;
@@ -26,7 +32,11 @@ export function UninstallDialog({
   error,
   busy,
   done,
+  partial,
   leftovers,
+  checkedLeftovers,
+  onToggleLeftover,
+  onCheckAllLeftovers,
   onConfirm,
   onCancel,
   onTrashLeftovers,
@@ -54,6 +64,12 @@ export function UninstallDialog({
         )}
         {needsAdmin && !error && !done && (
           <div className="conflict-warn">{t.uninstallAdminHint}</div>
+        )}
+        {!done && !error && (
+          <div className="conflict-body">{t.uninstallGroupHint}</div>
+        )}
+        {partial && !error && (
+          <div className="conflict-warn">{t.uninstallPartial}</div>
         )}
         {error && (
           <div className="conflict-warn">
@@ -90,6 +106,9 @@ export function UninstallDialog({
         <LeftoversPanel
           t={t}
           leftovers={leftovers}
+          checked={checkedLeftovers}
+          onToggle={onToggleLeftover}
+          onCheckAll={onCheckAllLeftovers}
           onTrash={onTrashLeftovers}
           busy={busy}
           onClose={onCancel}
