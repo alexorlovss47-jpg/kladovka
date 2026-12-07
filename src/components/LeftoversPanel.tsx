@@ -50,6 +50,13 @@ export function LeftoversPanel({
   // Фиксируем «сейчас» один раз на отрисовку — иначе каждая строка считала
   // бы своё текущее время и подписи разъезжались бы.
   const now = useMemo(() => Math.floor(Date.now() / 1000), []);
+  // ВАЖНО: все хуки ДО ранних return. Если useMemo стоит после `if
+  // (leftovers === null) return ...`, то при переходе null → массив число
+  // хуков меняется (2 → 3) и React падает с «Rendered more hooks than during
+  // the previous render» — приложение остаётся с пустым чёрным окном.
+  // Симптом был: правый клик по программе → диалог → загрузка хвостов → краш.
+  const ordered = useMemo(() => sortLeftovers(leftovers ?? []), [leftovers]);
+  const allChecked = (leftovers ?? []).every((l) => checked.has(l.path));
 
   if (leftovers === null) {
     return <div className="conflict-body">{t.leftoversLoading}</div>;
@@ -68,9 +75,6 @@ export function LeftoversPanel({
       </div>
     );
   }
-  // Важное — сверху: «лучше не трогать», потом «с осторожностью», потом безопасное.
-  const ordered = useMemo(() => sortLeftovers(leftovers), [leftovers]);
-  const allChecked = leftovers.every((l) => checked.has(l.path));
   return (
     <div>
       <div className="conflict-body">{t.leftoversBody}</div>
