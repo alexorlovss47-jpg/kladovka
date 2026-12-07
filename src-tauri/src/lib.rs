@@ -1281,7 +1281,46 @@ async fn remove_app_group(
 fn reconcile_privileged(requested: &[PathBuf], mut group: RemovalOutcome) -> RemovalOutcome {
     use std::collections::HashSet;
     let req: HashSet<String> = requested.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    // Отчёт скрипта — источник ПРИЧИН, но не источник истины о том, что
+    // удалено. Истина — диск: путь либо есть, либо его нет. Иначе возможен
+    // прямой обман интерфейса «удалено, а файл на месте» (найдено на ревью
+    // 07.12.2026):
+    //  - скрипт не смог прочитать путь (уже исчез / удалён с родителем) →
+    //    раньше он попадал в failed, хотя «не удалось прочитать» и «объекта
+    //    уже нет» — разные вещи;
+    //  - путь исчез САМ (пользователь удалил руками, пока Кладовка была
+    //    открыта) → native trash падает с «doesn't exist», и мы НЕ должны
+    //    врать, что удалили то, чего не было.
+    //
+    // `symlink_metadata`, а не `metadata`: битая симлинка — существующий
+    // объект ФС, её нельзя считать удалённой.
+    let mut verified_removed: Vec<String> = Vec::new();
+    for p in requested {
+        match std::fs::symlink_metadata(p) {
+            // Явно отсутствует — значит, удалён (нами или до нас).
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                verified_removed.push(p.to_string_lossy().into_owned());
+            }
+            // Есть на диске: «удалено» быть не могло.
+            Ok(_) => {
+                // Снимаем ложное «удалено» из отчёта скрипта.
+                let rendered = p.to_string_lossy().into_owned();
+                group.removed.retain(|x| x != &rendered);
+            }
+            // Нет прав прочитать — третье состояние, не «удалено».
+            Err(_) => {
+                let rendered = p.to_string_lossy().into_owned();
+                group.removed.retain(|x| x != &rendered);
+            }
+        }
+    }
     group.removed.retain(|p| req.contains(p));
+    // Пути, подтверждённо отсутствующие, — действительно удалены.
+    for rendered in verified_removed {
+        if !group.removed.contains(&rendered) {
+            group.removed.push(rendered);
+        }
+    }
     for p in requested {
         let s = p.to_string_lossy();
         let known = group
@@ -2401,12 +2440,25 @@ mod tests {
 
     #[test]
     fn reconcile_отмена_пароля_не_теряется() {
-        let req = vec![PathBuf::from("/Applications/RootOwned.app"), PathBuf::from("/Users/x/Library/Caches/a")];
+        // Пути должны РЕАЛЬНО существовать: с 07.12.2026 истина о том,
+        // удалён ли путь, берётся с диска, а не из отчёта скрипта.
+        let sb = std::env::temp_dir().join("kladovka_reconcile_cancel");
+        let _ = std::fs::remove_dir_all(&sb);
+        std::fs::create_dir_all(&sb).unwrap();
+        let existing = sb.join("RootOwned.app");
+        std::fs::create_dir_all(&existing).unwrap();
+        let req = vec![existing.clone(), sb.join("Caches/a")];
         let parsed = parse_privileged_output("", "0:1: execution error: User canceled. (-128)", false);
         let g = reconcile_privileged(&req, parsed);
-        assert!(g.removed.is_empty());
-        assert_eq!(g.failed.len(), 2, "оба пути должны попасть в failed");
+        // Существующий путь — не «удалён».
+        assert!(
+            !g.removed.iter().any(|p| p.contains("RootOwned")),
+            "существующий путь не может быть в removed: {:?}",
+            g.removed
+        );
+        assert!(g.failed.len() >= 1, "существующий путь должен попасть в failed");
         assert!(g.error.as_deref().unwrap().contains("canceled"), "текст osascript сохранён");
+        let _ = std::fs::remove_dir_all(&sb);
     }
 
     #[test]
@@ -2419,11 +2471,54 @@ mod tests {
 
     #[test]
     fn reconcile_оборванный_вывод_добивает_недостающие_в_failed() {
-        let req = vec![PathBuf::from("/Users/x/Library/Caches/a"), PathBuf::from("/Users/x/Library/Caches/b")];
-        let parsed = parse_privileged_output("/Users/x/Library/Caches/a\n", "", true);
-        let g = reconcile_privileged(&req, parsed);
-        assert_eq!(g.removed.len(), 1);
-        assert_eq!(g.failed, vec!["/Users/x/Library/Caches/b".to_string()]);
-        assert!(g.error.is_some());
+        // Реальные пути: «a» существует (значит, «удалить» его нельзя),
+        // «b» уже отсутствует (значит, «удалён» — честно).
+        let sb = std::env::temp_dir().join("kladovka_reconcile_truncated");
+        let _ = std::fs::remove_dir_all(&sb);
+        std::fs::create_dir_all(&sb).unwrap();
+        let a = sb.join("a");
+        std::fs::write(&a, b"x").unwrap();
+        let b = sb.join("b"); // не создаём — его нет
+        let parsed = parse_privileged_output(&format!("{}\n", a.display()), "", true);
+        let g = reconcile_privileged(&[a.clone(), b.clone()], parsed);
+        // «a» существует → не removed, а failed.
+        assert!(
+            !g.removed.iter().any(|p| p.contains("/a")),
+            "существующий путь не может быть в removed: {:?}",
+            g.removed
+        );
+        assert!(
+            g.failed.iter().any(|p| p.contains("/a")),
+            "существующий, но «не удалённый» путь — в failed: {:?}",
+            g.failed
+        );
+        // «b» отсутствует → удалён (это и есть истина с диска).
+        assert!(
+            g.removed.iter().any(|p| p.contains("/b")),
+            "отсутствующий путь должен быть в removed: {:?}",
+            g.removed
+        );
+        let _ = std::fs::remove_dir_all(&sb);
+    }
+
+    #[test]
+    fn reconcile_путь_исчезший_самостоятельно_считается_удалённым() {
+        // Живой сценарий 07.12.2026: путь исчез САМ (пользователь удалил
+        // руками, пока Кладовка была открыта). Раньше native trash падал
+        // с «doesn't exist» и путь уходил в failed — а это не «не удалось»,
+        // это «уже нет». Теперь диск — источник истины.
+        let sb = std::env::temp_dir().join("kladovka_reconcile_vanished");
+        let _ = std::fs::remove_dir_all(&sb);
+        std::fs::create_dir_all(&sb).unwrap();
+        let ghost = sb.join("ghost");
+        // НЕ создаём — пути нет.
+        let g = reconcile_privileged(&[ghost.clone()], empty_removal_outcome());
+        assert!(
+            g.removed.iter().any(|p| p.contains("ghost")),
+            "отсутствующий путь должен считаться удалённым: {:?}",
+            g.removed
+        );
+        assert!(g.failed.is_empty(), "исчезнувший путь — не failed: {:?}", g.failed);
+        let _ = std::fs::remove_dir_all(&sb);
     }
 }

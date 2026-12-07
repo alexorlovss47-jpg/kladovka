@@ -439,7 +439,12 @@ pub fn classify_leftover(kind: LeftoverKind, is_dir: bool, bytes: u64) -> Risk {
         Prefs | Agents | Cookies | Http | Webkit | Scripts | Container => Risk::Caution,
         Group => Risk::Keep,
         Support => {
-            if is_dir && bytes >= SUPPORT_KEEP_BYTES {
+            // Порог по размеру — БЕЗ проверки «это каталог». Раньше условие
+            // было `is_dir && bytes >= 50 МБ`, из-за чего ОГРОМНЫЙ ФАЙЛ в
+            // Application Support (база, профиль, видео) получал Caution, то
+            // есть «можно удалять» — хотя это ровно те данные, которые жалко
+            // терять. Асимметрия замечена на ревью 07.12.2026.
+            if bytes >= SUPPORT_KEEP_BYTES {
                 Risk::Keep
             } else {
                 Risk::Caution
@@ -1687,9 +1692,17 @@ mod tests {
             classify_leftover(LeftoverKind::Support, true, big - 1),
             Risk::Caution
         );
-        // Мелкий support-файл (не каталог) — обычное caution.
+        // Большой support-ФАЙЛ (не каталог) — тоже Keep. Раньше условие
+        // было `is_dir && bytes >= 50 МБ`, и огромный файл (база, профиль)
+        // получал Caution, то есть «можно удалять» — асимметрия, найденная
+        // на ревью 07.12.2026. Размер важнее, чем «каталог или файл».
         assert_eq!(
             classify_leftover(LeftoverKind::Support, false, big),
+            Risk::Keep
+        );
+        // Ровно на границе — Keep (>=), на байт меньше — Caution.
+        assert_eq!(
+            classify_leftover(LeftoverKind::Support, false, big - 1),
             Risk::Caution
         );
     }
