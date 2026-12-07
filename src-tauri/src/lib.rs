@@ -1420,9 +1420,11 @@ async fn find_app_leftovers(bundle_id: String, app_name: Option<String>) -> Resu
         return Err("нет bundle id".into());
     }
     let name = app_name.unwrap_or_default();
-    tokio::task::spawn_blocking(move || apps::find_leftovers_named(&bundle_id, &name))
-        .await
-        .map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || {
+        apps::find_leftovers_named_with_installed_apps(&bundle_id, &name)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Удалить хвосты программы в Корзину (Этап 2.1).

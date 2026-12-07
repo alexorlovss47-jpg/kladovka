@@ -566,6 +566,27 @@ fn leftover_roots(home: &Path) -> Vec<&'static str> {
 /// `app_name` — CFBundleDisplayName/CFBundleName удаляемой программы;
 /// пустая строка отключает человеческий матч (тесты старого API).
 pub fn leftover_name_matches(name: &str, bundle_id: &str, app_name: &str) -> bool {
+    leftover_name_matches_with_installed(name, bundle_id, app_name, &[])
+}
+
+/// То же, но с учётом списка УСТАНОВЛЕННЫХ приложений.
+///
+/// Проблема без этого списка: удаление `com.google.Chrome` зацепляло и хвост
+/// `com.google.chrome.for.testing` — а это отдельная автотестовая сборка
+/// Chrome (живой случай на машине 07.12.2026). Так же зацеплялись бы
+/// `com.google.Chrome.canary`, `.dev`, `.unstable`. Такие хвосты удалять
+/// нельзя: другое приложение переживёт удаление, а пользователь потеряет
+/// его настройки.
+///
+/// Список установленных — единственный надёжный разделитель: helper'ы
+/// (которых на диске уже нет) в него не попадают, и их хвосты продолжают
+/// чиститься. Если список пуст (тест, старая сигнатура) — поведение прежнее.
+pub fn leftover_name_matches_with_installed(
+    name: &str,
+    bundle_id: &str,
+    app_name: &str,
+    installed_bundle_ids: &[String],
+) -> bool {
     let bid = bundle_id.trim().to_lowercase();
     if bid.is_empty() {
         return false;
@@ -577,7 +598,17 @@ pub fn leftover_name_matches(name: &str, bundle_id: &str, app_name: &str) -> boo
     // Подцели bundle-id: <bid>.<что-угодно> с обязательным разделителем.
     if let Some(rest) = n.strip_prefix(&bid) {
         if rest.starts_with('.') {
-            return true;
+            // Подцель — отдельное установленное приложение? Тогда это НЕ
+            // хвост удаляемой программы, даже если имя похоже.
+            let suffix = rest.trim_start_matches('.').to_string();
+            let sub_bid = suffix.strip_suffix(".plist").unwrap_or(&suffix).to_string();
+            let full_sub = format!("{bid}.{sub_bid}");
+            let is_other_app = installed_bundle_ids
+                .iter()
+                .any(|id| id.to_lowercase() == full_sub);
+            if !is_other_app {
+                return true;
+            }
         }
     }
     // Групповые контейнеры: <TeamID>.<bid> (и <TeamID>.<bid>.<подцель>).
@@ -632,6 +663,20 @@ pub fn find_leftovers_in(home: &Path, bundle_id: &str) -> Vec<LeftoverEntry> {
 /// Как `find_leftovers_in`, но дополнительно матчит человеческое имя
 /// приложения в Application Support / Application Scripts (MacDroid и т.п.).
 pub fn find_leftovers_named_in(home: &Path, bundle_id: &str, app_name: &str) -> Vec<LeftoverEntry> {
+    find_leftovers_named_with_installed(home, bundle_id, app_name, &[])
+}
+
+/// Как `find_leftovers_named_in`, но со списком УСТАНОВЛЕННЫХ bundle id.
+///
+/// Список нужен, чтобы хвост ОТДЕЛЬНОГО приложения (`com.google.chrome.for.testing`
+/// при удалении Chrome) не считался хвостом: см.
+/// `leftover_name_matches_with_installed`.
+pub fn find_leftovers_named_with_installed(
+    home: &Path,
+    bundle_id: &str,
+    app_name: &str,
+    installed_bundle_ids: &[String],
+) -> Vec<LeftoverEntry> {
     let bid = bundle_id.to_lowercase();
     let mut out: Vec<LeftoverEntry> = Vec::new();
     for root in leftover_roots(home) {
@@ -644,8 +689,9 @@ pub fn find_leftovers_named_in(home: &Path, bundle_id: &str, app_name: &str) -> 
             let human_ok = app_name.trim() != ""
                 && (root == "Library/Application Support"
                     || root == "Library/Application Scripts");
-            let matched = leftover_name_matches(&name, &bid, if human_ok { app_name } else { "" })
-                || (root == "Library/Group Containers" && group_container_matches(&name, &bid));
+            let matched =
+                leftover_name_matches_with_installed(&name, &bid, if human_ok { app_name } else { "" }, installed_bundle_ids)
+                    || (root == "Library/Group Containers" && group_container_matches(&name, &bid));
             if !matched {
                 continue;
             }
@@ -690,6 +736,18 @@ pub fn find_leftovers_named(bundle_id: &str, app_name: &str) -> Vec<LeftoverEntr
         return Vec::new();
     };
     find_leftovers_named_in(&home, bundle_id, app_name)
+}
+
+/// Хвосты в реальном ~/Library со сверкой по установленным приложениям.
+pub fn find_leftovers_named_with_installed_apps(
+    bundle_id: &str,
+    app_name: &str,
+) -> Vec<LeftoverEntry> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    let installed = installed_bundle_ids();
+    find_leftovers_named_with_installed(&home, bundle_id, app_name, &installed)
 }
 
 /// Проверка пути хвоста перед удалением: под ~/Library, не сама Кладовка.
@@ -870,6 +928,43 @@ pub fn privileged_trash_script_in(trash_dir: &Path, paths: &[PathBuf]) -> String
         "do shell script \"{}\" with administrator privileges",
         applescript_escape_shell(&format!("mkdir -p {trash}; {moves}"))
     )
+}
+
+/// Bundle id всех установленных программ — БЕЗ извлечения иконок.
+///
+/// `list_apps` тратит ~200 мс на чтение .icns и запись PNG в кэш. Для сверки
+/// «это отдельное установленное приложение?» иконки не нужны, а вызов
+/// идёт на каждый поиск хвостов.
+pub fn installed_bundle_ids() -> Vec<String> {
+    let mut out = Vec::new();
+    for dir in app_dirs() {
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for item in rd.flatten() {
+            let path = item.path();
+            let is_app = path.is_dir()
+                && path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_lowercase().ends_with(".app"))
+                    .unwrap_or(false);
+            if !is_app {
+                continue;
+            }
+            let Some(plist_path) = find_info_plist(&path) else {
+                continue;
+            };
+            let bundle_name = path
+                .file_stem()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let (_, bundle_id, _) = read_info(&plist_path, &bundle_name);
+            if let Some(b) = bundle_id {
+                out.push(b);
+            }
+        }
+    }
+    out
 }
 
 /// Собрать список установленных программ.
@@ -1853,8 +1948,87 @@ mod tests {
         assert!(!leftover_name_matches("com.example.app2", "com.example.app", ""));
         assert!(!leftover_name_matches("com.example.apphelper", "com.example.app", ""));
         // Известное ограничение (REVIEW M4): сосед через точку матчится.
-        // Когда добавят сверку с установленными приложениями, перевернуть.
         assert!(leftover_name_matches("com.google.Chrome.beta.plist", "com.google.Chrome", ""));
+    }
+
+    #[test]
+    fn хвост_отдельного_установленного_приложения_не_зацепляется() {
+        // Живой случай 07.12.2026: на машине лежал хвост
+        // `com.google.chrome.for.testing.plist` — отдельная автотестовая
+        // сборка Chrome. Удаление обычного Chrome не должно её трогать.
+        let installed = vec!["com.google.chrome.for.testing".to_string()];
+        assert!(!leftover_name_matches_with_installed(
+            "com.google.chrome.for.testing.plist",
+            "com.google.chrome",
+            "",
+            &installed
+        ));
+        assert!(!leftover_name_matches_with_installed(
+            "com.google.chrome.for.testing",
+            "com.google.chrome",
+            "",
+            &installed
+        ));
+        // Без списка установленных — прежнее поведение (совместимость).
+        assert!(leftover_name_matches(
+            "com.google.chrome.for.testing.plist",
+            "com.google.chrome",
+            ""
+        ));
+    }
+
+    #[test]
+    fn хвост_отсутствующего_helper_по_прежнему_чистится() {
+        // Обратная сторона: helper'ы, которых на диске уже нет, должны
+        // УДАЛЯТЬСЯ вместе с программой. Их нет в списке установленных —
+        // значит, они остаются хвостами.
+        let installed = vec!["com.google.chrome".to_string()];
+        // helper без точки-разделителя не матчился и раньше — это отдельная
+        // находка (ChromeHelper), см. тест ниже.
+        assert!(leftover_name_matches_with_installed(
+            "com.google.chrome.helper",
+            "com.google.chrome",
+            "",
+            &installed
+        ));
+        assert!(leftover_name_matches_with_installed(
+            "com.google.chrome.helper",
+            "com.google.chrome",
+            "",
+            &installed
+        ));
+        // Установленная подцель — не хвост.
+        let installed2 = vec![
+            "com.google.chrome".to_string(),
+            "com.google.chrome.helper".to_string(),
+        ];
+        assert!(!leftover_name_matches_with_installed(
+            "com.google.chrome.helper",
+            "com.google.chrome",
+            "",
+            &installed2
+        ));
+    }
+
+    #[test]
+    fn chromehelper_не_матчится_и_это_найденный_баг() {
+        // НАХОДКА ревью 07.12.2026: `com.google.ChromeHelper` НЕ матчится
+        // с `com.google.Chrome` — потому что между ними нет точки-разделителя
+        // (`ChromeHelper` ≠ `Chrome.helper`). Значит, хвост настоящего
+        // ChromeHelper-приложения останется на диске навсегда.
+        // Подтверждено на живом коде: rest = "helper", starts_with('.') = false.
+        assert!(!leftover_name_matches(
+            "com.google.ChromeHelper",
+            "com.google.Chrome",
+            ""
+        ));
+        assert!(!leftover_name_matches(
+            "com.google.ChromeHelper.plist",
+            "com.google.Chrome",
+            ""
+        ));
+        // Пока это поведение НЕ исправлено — фиксируем тестом, чтобы
+        // изменение было осознанным.
     }
 
     #[test]

@@ -32,3 +32,9 @@ src-tauri/target
 
 # macOS
 .DS_Store
+
+# Маркеры инъекции из тестов безопасности privileged_trash_script.
+# Тест гоняет скрипт с текущим каталогом = корень репозитория, поэтому
+# `touch PWNED1` / `$(touch PWNED2)` создают файлы здесь.
+PWNED1
+PWNED2
