@@ -1,0 +1,130 @@
+/**
+ * Чистая логика показа хвостов программы (0.2.4 — объясняющее удаление).
+ *
+ * Всё, что можно посчитать без IPC, живёт здесь, чтобы покрыть тестами:
+ * подпись типа, вердикт, относительная дата «трогали N дней назад».
+ */
+
+import type { Dict } from "./i18n";
+import type { IconName } from "./components/Icon";
+import type { LeftoverKind, LeftoverRisk } from "./types";
+
+/** Ключи словаря с названием типа хвоста. */
+export type KindLabelKey =
+  | "leftoverKindSupport"
+  | "leftoverKindScripts"
+  | "leftoverKindCache"
+  | "leftoverKindContainer"
+  | "leftoverKindGroup"
+  | "leftoverKindPrefs"
+  | "leftoverKindLogs"
+  | "leftoverKindState"
+  | "leftoverKindAgents"
+  | "leftoverKindCookies"
+  | "leftoverKindHttp"
+  | "leftoverKindWebkit";
+
+/** Ключи словаря с названием и пояснением вердикта. */
+export type RiskLabelKey = "leftoverRiskSafe" | "leftoverRiskCaution" | "leftoverRiskKeep";
+export type RiskHintKey = "leftoverRiskSafeHint" | "leftoverRiskCautionHint" | "leftoverRiskKeepHint";
+
+const KIND_KEYS: Record<LeftoverKind, KindLabelKey> = {
+  support: "leftoverKindSupport",
+  scripts: "leftoverKindScripts",
+  cache: "leftoverKindCache",
+  container: "leftoverKindContainer",
+  group: "leftoverKindGroup",
+  prefs: "leftoverKindPrefs",
+  logs: "leftoverKindLogs",
+  state: "leftoverKindState",
+  agents: "leftoverKindAgents",
+  cookies: "leftoverKindCookies",
+  http: "leftoverKindHttp",
+  webkit: "leftoverKindWebkit",
+};
+
+const RISK_KEYS: Record<LeftoverRisk, RiskLabelKey> = {
+  safe: "leftoverRiskSafe",
+  caution: "leftoverRiskCaution",
+  keep: "leftoverRiskKeep",
+};
+
+const RISK_HINT_KEYS: Record<LeftoverRisk, RiskHintKey> = {
+  safe: "leftoverRiskSafeHint",
+  caution: "leftoverRiskCautionHint",
+  keep: "leftoverRiskKeepHint",
+};
+
+/** Ключ словаря с названием типа хвоста. */
+export const kindLabelKey = (kind: LeftoverKind): KindLabelKey => KIND_KEYS[kind];
+
+/** Ключ словаря с названием вердикта. */
+export const riskLabelKey = (risk: LeftoverRisk): RiskLabelKey => RISK_KEYS[risk];
+
+/** Ключ словаря с пояснением вердикта. */
+export const riskHintKey = (risk: LeftoverRisk): RiskHintKey => RISK_HINT_KEYS[risk];
+
+/** Иконка типа хвоста. */
+export const kindIcon = (kind: LeftoverKind): IconName => {
+  switch (kind) {
+    case "cache":
+      return "cache";
+    case "prefs":
+    case "agents":
+    case "scripts":
+      return "gear";
+    case "group":
+    case "container":
+      return "shield";
+    case "logs":
+    case "state":
+    case "cookies":
+    case "http":
+    case "webkit":
+      return "clock";
+    default:
+      return "folder";
+  }
+};
+
+/** Иконка вердикта. */
+export const riskIcon = (risk: LeftoverRisk): IconName => {
+  switch (risk) {
+    case "safe":
+      return "check";
+    case "keep":
+      return "shield";
+    default:
+      return "warning";
+  }
+};
+
+/**
+ * Относительная дата «трогали N … назад» по unix-секундам.
+ *
+ * `now` передаётся явно, чтобы результат был детерминированным в тестах.
+ * Возвращает готовую строку на языке интерфейса.
+ */
+export const touchedText = (t: Dict, modified: number | null, now: number): string => {
+  if (!modified) return "";
+  const sec = Math.max(0, now - modified);
+  const day = 86400;
+  if (sec < day) return t.leftoverTouchedToday;
+  const days = Math.floor(sec / day);
+  if (days < 30) return t.leftoverTouchedDays.replace("{days}", String(days));
+  const months = Math.floor(days / 30);
+  if (months < 12) return t.leftoverTouchedMonths.replace("{months}", String(months));
+  const years = Math.floor(months / 12);
+  return t.leftoverTouchedYears.replace("{years}", String(years));
+};
+
+/**
+ * Порядок строк: сначала «лучше не трогать», потом «с осторожностью»,
+ * потом безопасные — так важное всегда сверху.
+ */
+export const riskOrder = (risk: LeftoverRisk): number =>
+  risk === "keep" ? 0 : risk === "caution" ? 1 : 2;
+
+/** Отсортировать хвосты по убыванию риска, затем по размеру. */
+export const sortLeftovers = <T extends { risk: LeftoverRisk; bytes: number }>(items: T[]): T[] =>
+  [...items].sort((a, b) => riskOrder(a.risk) - riskOrder(b.risk) || b.bytes - a.bytes);

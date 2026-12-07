@@ -324,6 +324,153 @@ pub fn deletion_blocker(path: &Path, bundle_id: Option<&str>) -> Option<String> 
     None
 }
 
+/// Тип хвоста — по каталогу, в котором он лежит.
+///
+/// Значение приходит на фронт строкой и используется для иконки и подписи,
+/// поэтому НЕ выводить язык из других строк: перевод делается по ключу.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LeftoverKind {
+    /// Application Support — данные и настройки программы.
+    Support,
+    /// Application Scripts — скрипты расширений.
+    Scripts,
+    /// Caches — кэш, восстанавливается сам.
+    Cache,
+    /// Containers — изолированный контейнер приложения (sandbox).
+    Container,
+    /// Group Containers — общий контейнер вендора на несколько программ.
+    Group,
+    /// Preferences — plist с настройками.
+    Prefs,
+    /// Logs — журналы работы.
+    Logs,
+    /// Saved Application State — состояние окон.
+    State,
+    /// LaunchAgents — агенты, стартующие при входе.
+    Agents,
+    /// Cookies — куки браузерных приложений.
+    Cookies,
+    /// HTTPStorages — хранилища HTTP-сессий.
+    Http,
+    /// WebKit — данные WebKit.
+    Webkit,
+}
+
+/// Насколько безопасно удалять хвост.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Risk {
+    /// Восстановится сам, данные не жалко.
+    Safe,
+    /// Может слететь настройка или вход в аккаунт.
+    Caution,
+    /// Внутри могут быть пользовательские данные или общие данные вендора.
+    Keep,
+}
+
+/// Порог, после которого «support» считаем опасным для удаления.
+const SUPPORT_KEEP_BYTES: u64 = 50 * 1024 * 1024;
+
+/// Тип хвоста по корневому каталогу из `leftover_roots`.
+pub fn kind_from_root(root: &str) -> LeftoverKind {
+    match root {
+        "Library/Application Support" => LeftoverKind::Support,
+        "Library/Application Scripts" => LeftoverKind::Scripts,
+        "Library/Caches" => LeftoverKind::Cache,
+        "Library/Containers" => LeftoverKind::Container,
+        "Library/Group Containers" => LeftoverKind::Group,
+        "Library/Preferences" => LeftoverKind::Prefs,
+        "Library/Logs" => LeftoverKind::Logs,
+        "Library/Saved Application State" => LeftoverKind::State,
+        "Library/LaunchAgents" => LeftoverKind::Agents,
+        "Library/Cookies" => LeftoverKind::Cookies,
+        "Library/HTTPStorages" => LeftoverKind::Http,
+        "Library/WebKit" => LeftoverKind::Webkit,
+        _ => LeftoverKind::Support,
+    }
+}
+
+/// Вердикт по хвосту: можно ли безопасно удалять.
+///
+/// Чистая функция — обязана быть покрыта тестами, на неё опирается UI.
+///
+/// Правила:
+/// - кэш, журналы, состояние окон — `Safe` (восстановится само);
+/// - куки, HTTP-хранилища, WebKit — `Caution` (слетят сессии и входы);
+/// - настройки — `Caution` (программа попросит всё заново);
+/// - агенты автозапуска — `Caution` (демон стартует при входе);
+/// - контейнер приложения — `Caution`;
+/// - общий контейнер вендора — `Keep` (данные нужны другим программам);
+/// - Application Support крупнее 50 МБ — `Keep` (внутри могут быть
+///   документы и базы пользователя); мелкий — `Caution`.
+pub fn classify_leftover(kind: LeftoverKind, is_dir: bool, bytes: u64) -> Risk {
+    use LeftoverKind::*;
+    match kind {
+        Cache | Logs | State => Risk::Safe,
+        Prefs | Agents | Cookies | Http | Webkit | Scripts | Container => Risk::Caution,
+        Group => Risk::Keep,
+        Support => {
+            if is_dir && bytes >= SUPPORT_KEEP_BYTES {
+                Risk::Keep
+            } else {
+                Risk::Caution
+            }
+        }
+    }
+}
+
+/// Восстановит ли программа этот хвост сама при следующем запуске.
+pub fn will_return(kind: LeftoverKind) -> bool {
+    use LeftoverKind::*;
+    match kind {
+        Cache | Logs | State | Prefs | Agents | Cookies | Http | Webkit => true,
+        Support | Scripts | Container | Group => false,
+    }
+}
+
+/// Unix-время последнего изменения пути.
+///
+/// Для каталога берём САМЫЙ СВЕЖИЙ ПОТОМок, а не mtime самого каталога:
+/// mtime каталога меняется при создании/удалении записи, поэтому свежий
+/// каталог с давним содержимым выглядел бы «только что тронут». Если
+/// потомков нет — отдаём mtime самого каталога. Обход ограничен по глубине.
+fn modified_time(path: &Path, is_dir: bool) -> Option<i64> {
+    let to_unix = |t: std::time::SystemTime| -> Option<i64> {
+        t.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64)
+    };
+    if !is_dir {
+        return fs::metadata(path).ok().and_then(|m| m.modified().ok()).and_then(to_unix);
+    }
+    let dir_time = fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(to_unix);
+    let mut newest: Option<i64> = None;
+    let mut stack = vec![(path.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 8 {
+            continue;
+        }
+        let Ok(rd) = fs::read_dir(&dir) else { continue };
+        for item in rd.flatten() {
+            let Ok(ft) = item.file_type() else { continue };
+            if ft.is_dir() {
+                stack.push((item.path(), depth + 1));
+            } else if let Some(t) = fs::metadata(item.path())
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(to_unix)
+            {
+                if newest.map(|n| t > n).unwrap_or(true) {
+                    newest = Some(t);
+                }
+            }
+        }
+    }
+    newest.or(dir_time)
+}
+
 /// Один «хвост» программы в ~/Library: путь, размер, число файлов.
 #[derive(Debug, Clone, Serialize)]
 pub struct LeftoverEntry {
@@ -333,6 +480,14 @@ pub struct LeftoverEntry {
     pub bytes: u64,
     pub files: usize,
     pub is_dir: bool,
+    /// Тип хвоста — по каталогу, где он лежит.
+    pub kind: LeftoverKind,
+    /// Unix-время последнего изменения (для каталога — самый свежий потомок).
+    pub modified: Option<i64>,
+    /// Вердикт: safe / caution / keep.
+    pub risk: Risk,
+    /// Вернётся ли хвост сам при следующем запуске программы.
+    pub will_return: bool,
 }
 
 /// Каталоги хвостов, привязанные к bundle_id.
@@ -477,12 +632,17 @@ pub fn find_leftovers_named_in(home: &Path, bundle_id: &str, app_name: &str) -> 
             } else {
                 (fs::metadata(&path).map(|m| m.len()).unwrap_or(0), 1)
             };
+            let kind = kind_from_root(root);
             out.push(LeftoverEntry {
                 path: path.to_string_lossy().to_string(),
                 source: name,
                 bytes,
                 files,
                 is_dir,
+                kind,
+                modified: modified_time(&path, is_dir),
+                risk: classify_leftover(kind, is_dir, bytes),
+                will_return: will_return(kind),
             });
         }
     }
@@ -1074,5 +1234,161 @@ mod tests {
         let (name, _, ver) = read_info(&app.join("Contents/Info.plist"), "Bin");
         assert_eq!(name, "Бинарь");
         assert_eq!(ver.as_deref(), Some("2.5"));
+    }
+
+    // --- 0.2.4: объясняющее удаление ---
+
+    #[test]
+    fn kind_from_root_covers_every_leftover_root() {
+        for root in leftover_roots(Path::new("/tmp")) {
+            // Ни один корень не должен молча превращаться в Support.
+            let kind = kind_from_root(root);
+            assert!(
+                !matches!(kind, LeftoverKind::Support)
+                    || root == "Library/Application Support",
+                "корень {root} не должен давать Support по умолчанию"
+            );
+        }
+        assert_eq!(
+            kind_from_root("Library/Caches"),
+            LeftoverKind::Cache
+        );
+        assert_eq!(
+            kind_from_root("Library/Group Containers"),
+            LeftoverKind::Group
+        );
+        assert_eq!(kind_from_root("Library/LaunchAgents"), LeftoverKind::Agents);
+        assert_eq!(
+            kind_from_root("Library/HTTPStorages"),
+            LeftoverKind::Http
+        );
+    }
+
+    #[test]
+    fn cache_and_logs_are_safe_to_remove() {
+        assert_eq!(classify_leftover(LeftoverKind::Cache, true, 10), Risk::Safe);
+        assert_eq!(classify_leftover(LeftoverKind::Logs, true, 10), Risk::Safe);
+        assert_eq!(
+            classify_leftover(LeftoverKind::State, true, 10),
+            Risk::Safe
+        );
+    }
+
+    #[test]
+    fn group_container_is_never_safe_to_remove() {
+        // Общий контейнер вендора: данные нужны другим программам.
+        assert_eq!(classify_leftover(LeftoverKind::Group, true, 0), Risk::Keep);
+        assert_eq!(
+            classify_leftover(LeftoverKind::Group, true, 1024 * 1024),
+            Risk::Keep
+        );
+    }
+
+    #[test]
+    fn big_application_support_is_kept_small_is_caution() {
+        let big = SUPPORT_KEEP_BYTES;
+        assert_eq!(
+            classify_leftover(LeftoverKind::Support, true, big),
+            Risk::Keep
+        );
+        assert_eq!(
+            classify_leftover(LeftoverKind::Support, true, big - 1),
+            Risk::Caution
+        );
+        // Мелкий support-файл (не каталог) — обычное caution.
+        assert_eq!(
+            classify_leftover(LeftoverKind::Support, false, big),
+            Risk::Caution
+        );
+    }
+
+    #[test]
+    fn prefs_and_agents_are_caution() {
+        assert_eq!(
+            classify_leftover(LeftoverKind::Prefs, false, 1024),
+            Risk::Caution
+        );
+        assert_eq!(
+            classify_leftover(LeftoverKind::Agents, false, 1024),
+            Risk::Caution
+        );
+        assert_eq!(
+            classify_leftover(LeftoverKind::Container, true, 1024),
+            Risk::Caution
+        );
+    }
+
+    #[test]
+    fn will_return_is_deterministic_per_kind() {
+        assert!(will_return(LeftoverKind::Cache));
+        assert!(will_return(LeftoverKind::Prefs));
+        assert!(will_return(LeftoverKind::Agents));
+        assert!(will_return(LeftoverKind::Cookies));
+        assert!(!will_return(LeftoverKind::Support));
+        assert!(!will_return(LeftoverKind::Group));
+        assert!(!will_return(LeftoverKind::Container));
+    }
+
+    #[test]
+    fn leftovers_carry_kind_risk_and_modified() {
+        let sb = Sandbox::new("kinds");
+        let home = sb.path();
+        let cache = home.join("Library/Caches");
+        fs::create_dir_all(&cache).unwrap();
+        let bid = "com.example.thing";
+        fs::create_dir_all(cache.join(bid)).unwrap();
+        fs::write(cache.join(bid).join("blob.bin"), vec![0u8; 32]).unwrap();
+
+        let found = find_leftovers_in(home, bid);
+        assert_eq!(found.len(), 1, "хвост должен найтись: {found:?}");
+        let l = &found[0];
+        assert_eq!(l.kind, LeftoverKind::Cache);
+        assert_eq!(l.risk, Risk::Safe);
+        assert!(l.will_return);
+        assert!(l.modified.is_some(), "дата изменения должна определяться");
+        assert_eq!(l.bytes, 32);
+    }
+
+    #[test]
+    fn group_container_leftover_is_marked_keep() {
+        let sb = Sandbox::new("group");
+        let home = sb.path();
+        let gc = home.join("Library/Group Containers");
+        fs::create_dir_all(&gc).unwrap();
+        let bid = "com.example.thing";
+        fs::create_dir_all(gc.join(format!("TEAMID.{bid}"))).unwrap();
+
+        let found = find_leftovers_in(home, bid);
+        assert_eq!(found.len(), 1, "групповой контейнер должен найтись");
+        assert_eq!(found[0].kind, LeftoverKind::Group);
+        assert_eq!(found[0].risk, Risk::Keep);
+        assert!(!found[0].will_return);
+    }
+
+    #[test]
+    fn modified_time_of_directory_takes_newest_child() {
+        let sb = Sandbox::new("mtime");
+        let dir = sb.path().join("d");
+        fs::create_dir_all(&dir).unwrap();
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let file = dir.join("old.bin");
+        fs::write(&file, b"x").unwrap();
+        // Ставим файлу заведомо старое время.
+        let f = fs::File::options().write(true).open(&file).unwrap();
+        f.set_modified(old).unwrap();
+        drop(f);
+        // Каталог трогаем сейчас — его mtime свежий, но ребенок старый.
+        let got = modified_time(&dir, true).unwrap();
+        let child = fs::metadata(&file).unwrap().modified().unwrap();
+        assert_eq!(
+            got,
+            child.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+        );
+    }
+
+    #[test]
+    fn modified_time_of_missing_path_is_none() {
+        let sb = Sandbox::new("missing");
+        assert_eq!(modified_time(&sb.path().join("nope"), false), None);
     }
 }

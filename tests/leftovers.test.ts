@@ -1,0 +1,123 @@
+/**
+ * Тесты чистой логики показа хвостов (0.2.4 — объясняющее удаление).
+ *
+ * node --experimental-strip-types --test tests/leftovers.test.ts
+ */
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { dict } from "../src/i18n.ts";
+import {
+  kindIcon,
+  kindLabelKey,
+  riskHintKey,
+  riskIcon,
+  riskLabelKey,
+  riskOrder,
+  sortLeftovers,
+  touchedText,
+} from "../src/leftovers.ts";
+import type { LeftoverKind, LeftoverRisk } from "../src/types.ts";
+
+const t = dict.ru;
+
+test("каждый тип хвоста имеет ключ словаря в обоих языках", () => {
+  const kinds: LeftoverKind[] = [
+    "support", "scripts", "cache", "container", "group", "prefs",
+    "logs", "state", "agents", "cookies", "http", "webkit",
+  ];
+  for (const k of kinds) {
+    const key = kindLabelKey(k) as keyof typeof dict.ru;
+    assert.ok(dict.ru[key], `ru: нет ключа ${key}`);
+    assert.ok(dict.en[key], `en: нет ключа ${key}`);
+    assert.notEqual(dict.ru[key], "", `ru: пустой ${key}`);
+    assert.notEqual(dict.en[key], "", `en: пустой ${key}`);
+  }
+});
+
+test("каждый вердикт имеет подпись и пояснение в обоих языках", () => {
+  const risks: LeftoverRisk[] = ["safe", "caution", "keep"];
+  for (const r of risks) {
+    const lk = riskLabelKey(r) as keyof typeof dict.ru;
+    const hk = riskHintKey(r) as keyof typeof dict.ru;
+    assert.ok(dict.ru[lk] && dict.en[lk]);
+    assert.ok(dict.ru[hk] && dict.en[hk]);
+  }
+});
+
+test("иконки типов и вердиктов существуют в наборе", () => {
+  const kinds: LeftoverKind[] = [
+    "support", "scripts", "cache", "container", "group", "prefs",
+    "logs", "state", "agents", "cookies", "http", "webkit",
+  ];
+  for (const k of kinds) {
+    assert.ok(kindIcon(k), `нет иконки для ${k}`);
+  }
+  assert.equal(riskIcon("safe"), "check");
+  assert.equal(riskIcon("keep"), "shield");
+  assert.equal(riskIcon("caution"), "warning");
+});
+
+test("дата: сегодня", () => {
+  const now = 1_800_000_000;
+  assert.equal(touchedText(t, now - 60, now), t.leftoverTouchedToday);
+});
+
+test("дата: дни назад", () => {
+  const now = 1_800_000_000;
+  const s = touchedText(t, now - 5 * 86400, now);
+  assert.ok(s.includes("5"), s);
+  assert.ok(s.includes("дн"), s);
+});
+
+test("дата: месяцы назад", () => {
+  const now = 1_800_000_000;
+  const s = touchedText(t, now - 90 * 86400, now);
+  assert.ok(s.includes("3"), s);
+  assert.ok(s.includes("мес"), s);
+});
+
+test("дата: годы назад", () => {
+  const now = 1_800_000_000;
+  const s = touchedText(t, now - 800 * 86400, now);
+  assert.ok(s.includes("2"), s);
+  assert.ok(s.includes("г."), s);
+});
+
+test("дата: пусто без времени изменения", () => {
+  assert.equal(touchedText(t, null, 1_800_000_000), "");
+});
+
+test("дата в прошлом из будущего не даёт отрицательных дней", () => {
+  const now = 1_800_000_000;
+  assert.equal(touchedText(t, now + 5000, now), t.leftoverTouchedToday);
+});
+
+test("порядок вердиктов: keep выше caution выше safe", () => {
+  assert.ok(riskOrder("keep") < riskOrder("caution"));
+  assert.ok(riskOrder("caution") < riskOrder("safe"));
+});
+
+test("сортировка хвостов: сначала опасные, потом по размеру", () => {
+  const items = [
+    { risk: "safe" as LeftoverRisk, bytes: 10 },
+    { risk: "keep" as LeftoverRisk, bytes: 5 },
+    { risk: "caution" as LeftoverRisk, bytes: 100 },
+    { risk: "keep" as LeftoverRisk, bytes: 50 },
+  ];
+  const sorted = sortLeftovers(items);
+  assert.deepEqual(
+    sorted.map((i) => `${i.risk}:${i.bytes}`),
+    ["keep:50", "keep:5", "caution:100", "safe:10"],
+  );
+});
+
+test("сортировка не мутирует исходный массив", () => {
+  const items = [
+    { risk: "safe" as LeftoverRisk, bytes: 1 },
+    { risk: "keep" as LeftoverRisk, bytes: 2 },
+  ];
+  const copy = [...items];
+  sortLeftovers(items);
+  assert.deepEqual(items, copy);
+});

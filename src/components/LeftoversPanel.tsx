@@ -1,9 +1,24 @@
-/** Превью хвостов программы в ~/Library: список с чекбоксами, удаление выбранного. */
+/** Превью хвостов программы в ~/Library: список с чекбоксами, удаление выбранного.
+ *
+ * 0.2.4 — «объясняющее удаление»: у каждого хвоста показываем, что это за
+ * тип данных, насколько безопасно его удалять, когда его трогали и вернётся
+ * ли он сам. Вердикт приходит с бэкенда (`risk`), UI только переводит ключ.
+ */
 
 import { useMemo } from "react";
 import type { Dict } from "../i18n";
 import type { LeftoverEntry } from "../types";
 import { fmtSizeWith } from "../format";
+import { Icon } from "./Icon";
+import {
+  kindIcon,
+  kindLabelKey,
+  riskHintKey,
+  riskIcon,
+  riskLabelKey,
+  sortLeftovers,
+  touchedText,
+} from "../leftovers";
 
 type Props = {
   t: Dict;
@@ -32,6 +47,9 @@ export function LeftoversPanel({
   completed = false,
 }: Props) {
   const fmt = useMemo(() => fmtSizeWith(t), [t]);
+  // Фиксируем «сейчас» один раз на отрисовку — иначе каждая строка считала
+  // бы своё текущее время и подписи разъезжались бы.
+  const now = useMemo(() => Math.floor(Date.now() / 1000), []);
 
   if (leftovers === null) {
     return <div className="conflict-body">{t.leftoversLoading}</div>;
@@ -50,25 +68,47 @@ export function LeftoversPanel({
       </div>
     );
   }
+  // Важное — сверху: «лучше не трогать», потом «с осторожностью», потом безопасное.
+  const ordered = useMemo(() => sortLeftovers(leftovers), [leftovers]);
   const allChecked = leftovers.every((l) => checked.has(l.path));
   return (
     <div>
       <div className="conflict-body">{t.leftoversBody}</div>
       <div className="leftovers-list">
-        {leftovers.map((l) => (
-          <label key={l.path} className="leftover-row">
-            <input
-              type="checkbox"
-              checked={checked.has(l.path)}
-              disabled={busy}
-              onChange={() => onToggle(l.path)}
-            />
-            <span className="leftover-path" title={l.path}>
-              {l.path.replace(/^.*Library\//, "Library/")}
-            </span>
-            <span className="leftover-size">{fmt(l.bytes)}</span>
-          </label>
-        ))}
+        {ordered.map((l) => {
+          const touched = touchedText(t, l.modified, now);
+          return (
+            <label key={l.path} className="leftover-row">
+              <input
+                type="checkbox"
+                checked={checked.has(l.path)}
+                disabled={busy}
+                onChange={() => onToggle(l.path)}
+              />
+              <span className={`leftover-kind risk-${l.risk}`} title={t[riskHintKey(l.risk)]}>
+                <Icon name={kindIcon(l.kind)} size={14} />
+              </span>
+              <span className="leftover-main">
+                <span className="leftover-title">
+                  <span className="leftover-kind-name">{t[kindLabelKey(l.kind)]}</span>
+                  <span className={`leftover-badge risk-${l.risk}`}>
+                    <Icon name={riskIcon(l.risk)} size={11} />
+                    {t[riskLabelKey(l.risk)]}
+                  </span>
+                </span>
+                <span className="leftover-path" title={l.path}>
+                  {l.path.replace(/^.*Library\//, "Library/")}
+                </span>
+                <span className="leftover-meta">
+                  {l.files > 1 ? `${l.files} · ` : ""}
+                  {fmt(l.bytes)}
+                  {touched ? ` · ${touched}` : ""}
+                  {l.will_return ? ` · ${t.leftoverWillReturn}` : ""}
+                </span>
+              </span>
+            </label>
+          );
+        })}
       </div>
       <div className="modal-actions">
         <button className="act" disabled={busy} onClick={onCheckAll}>

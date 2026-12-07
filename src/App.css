@@ -23,6 +23,13 @@
   --accent-hover: #5cb3ff;
   --scroll: #39404d;
   --scroll-hover: #4a5262;
+  /* вердикты хвостов (0.2.4) */
+  --risk-safe: #4cc38a;
+  --risk-caution: #e2b03a;
+  --risk-keep: #ff5a5f;
+  --risk-safe-bg: #1c3329;
+  --risk-caution-bg: #33291a;
+  --risk-keep-bg: #3a1c1e;
 
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
   font-size: 13px;
@@ -1072,6 +1079,98 @@ body,
   white-space: nowrap;
 }
 
+/* ---------- 0.2.4: объясняющее удаление ---------- */
+
+.leftover-row {
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.leftover-kind {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  margin-top: 1px;
+  border-radius: 5px;
+  color: var(--text-dim);
+  background: var(--bg-3);
+}
+
+.leftover-kind.risk-safe {
+  color: var(--risk-safe);
+  background: var(--risk-safe-bg);
+}
+
+.leftover-kind.risk-caution {
+  color: var(--risk-caution);
+  background: var(--risk-caution-bg);
+}
+
+.leftover-kind.risk-keep {
+  color: var(--risk-keep);
+  background: var(--risk-keep-bg);
+}
+
+.leftover-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.leftover-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.leftover-kind-name {
+  font-weight: 600;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.leftover-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+  color: var(--text-dim);
+  background: var(--bg-3);
+}
+
+.leftover-badge.risk-safe {
+  color: var(--risk-safe);
+  background: var(--risk-safe-bg);
+}
+
+.leftover-badge.risk-caution {
+  color: var(--risk-caution);
+  background: var(--risk-caution-bg);
+}
+
+.leftover-badge.risk-keep {
+  color: var(--risk-keep);
+  background: var(--risk-keep-bg);
+}
+
+.leftover-meta {
+  color: var(--text-dim);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---------- горячие клавиши ---------- */
 
 .shortcuts-modal {
@@ -1285,6 +1384,12 @@ body,
     --accent-hover: #0a58cc;
     --scroll: #c3c8d2;
     --scroll-hover: #a6adba;
+    --risk-safe: #1f7a52;
+    --risk-caution: #8a6410;
+    --risk-keep: #d0342c;
+    --risk-safe-bg: #e2f4ea;
+    --risk-caution-bg: #fbf0d8;
+    --risk-keep-bg: #fdecea;
 }
 
 /* ---------- панель операций ---------- */

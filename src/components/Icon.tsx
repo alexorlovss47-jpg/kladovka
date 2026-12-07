@@ -44,6 +44,13 @@ const ICONS = {
   "layers": [["polygon", {"points": "12 3 21 8 12 13 3 8"}], ["path", {"d": "M3 13l9 5 9-5"}]],
   "app": [["rect", {"x": 3, "y": 3, "width": 18, "height": 18, "rx": 5}], ["rect", {"x": 8.5, "y": 8.5, "width": 7, "height": 7, "rx": 1.5}]],
   "chevron": [["path", {"d": "M9 6l6 6-6 6"}]],
+  // 0.2.4: иконки типов хвостов
+  "cache": [["path", {"d": "M4 6h16v5H4z"}], ["path", {"d": "M6 11v6h12v-6"}], ["line", {"x1": 9, "y1": 14, "x2": 15, "y2": 14}]],
+  "gear": [["circle", {"cx": 12, "cy": 12, "r": 3.2}], ["path", {"d": "M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"}]],
+  "shield": [["path", {"d": "M12 3l7 3v5.5c0 4.3-2.9 7.7-7 9-4.1-1.3-7-4.7-7-9V6z"}]],
+  "clock": [["circle", {"cx": 12, "cy": 12, "r": 8.5}], ["path", {"d": "M12 7v5l3.5 2"}]],
+  "warning": [["path", {"d": "M12 4l9 15H3z"}], ["line", {"x1": 12, "y1": 10, "x2": 12, "y2": 14}], ["circle", {"cx": 12, "cy": 16.5, "r": 0.6, "fill": "currentColor", "stroke": "none"}]],
+  "check": [["path", {"d": "M4 13l5 5L20 6"}]],
 } satisfies Record<string, Spec[]>;
 
 export function Icon({ name, size = 16, title, style }: { name: IconName; size?: number; title?: string; style?: CSSProperties }) {

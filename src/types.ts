@@ -212,7 +212,33 @@ export type LeftoverEntry = {
   bytes: number;
   files: number;
   is_dir: boolean;
+  /** Тип хвоста по каталогу, где он лежит (mirrors LeftoverKind). */
+  kind: LeftoverKind;
+  /** Unix-время последнего изменения (для каталога — самый свежий потомок). */
+  modified: number | null;
+  /** Вердикт: можно ли удалять без последствий. */
+  risk: LeftoverRisk;
+  /** Вернётся ли хвост сам при следующем запуске программы. */
+  will_return: boolean;
 };
+
+/** Тип хвоста — зеркалит LeftoverKind из apps.rs. */
+export type LeftoverKind =
+  | "support"
+  | "scripts"
+  | "cache"
+  | "container"
+  | "group"
+  | "prefs"
+  | "logs"
+  | "state"
+  | "agents"
+  | "cookies"
+  | "http"
+  | "webkit";
+
+/** Вердикт по хвосту — зеркалит Risk из apps.rs. */
+export type LeftoverRisk = "safe" | "caution" | "keep";
 
 /** Быстрые фильтры поверх текущего каталога (без обхода дерева). */
 export type QuickFilter = {
