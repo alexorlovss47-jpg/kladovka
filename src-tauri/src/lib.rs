@@ -1214,6 +1214,9 @@ async fn remove_app_group(
     if !needs_privileged.is_empty() {
         match privileged_trash(&needs_privileged).await {
             Ok(group) => {
+                // Каждый запрошенный путь обязан оказаться в одном из списков:
+                // отмена пароля и сбой osascript без FAILED больше не теряются.
+                let group = reconcile_privileged(&needs_privileged, group);
                 outcome.removed.extend(group.removed);
                 // Привилегированная ветка тоже обязана различать failed
                 // и protected: FAILED от root-`mv` по контейнеру — protected.
@@ -1269,6 +1272,34 @@ async fn remove_app_group(
     Ok(outcome)
 }
 
+/// Сверить результат привилегированного прохода с тем, что просили.
+///
+/// - в `removed` остаются только запрошенные пути (мусор в stdout отбрасывается);
+/// - запрошенный путь, не попавший ни в removed, ни в failed, ни в protected
+///   (отмена пароля, сбой osascript, оборванный вывод), считается неудачным;
+/// - если есть failed, а текста ошибки нет — синтезируем.
+fn reconcile_privileged(requested: &[PathBuf], mut group: RemovalOutcome) -> RemovalOutcome {
+    use std::collections::HashSet;
+    let req: HashSet<String> = requested.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    group.removed.retain(|p| req.contains(p));
+    for p in requested {
+        let s = p.to_string_lossy();
+        let known = group
+            .removed
+            .iter()
+            .chain(&group.failed)
+            .chain(&group.protected_paths)
+            .any(|x| x.as_str() == s);
+        if !known {
+            classify_failed_path(&mut group, p);
+        }
+    }
+    if group.error.is_none() && !group.failed.is_empty() {
+        group.error = Some(format!("Не удалось убрать всё: {}", group.failed.join("; ")));
+    }
+    group
+}
+
 /// Разобрать вывод привилегированного скрипта в RemovalOutcome.
 ///
 /// Протокол: успешный путь — строка пути; неудачный — строка `FAILED <path>`.
@@ -1279,9 +1310,9 @@ async fn remove_app_group(
 /// текст ошибки именно туда одной строкой вида `0:N: execution error: …`.
 fn parse_privileged_output(stdout: &str, stderr: &str, success: bool) -> RemovalOutcome {
     let mut outcome = empty_removal_outcome();
-    // AppleScript отдаёт строки через \r\n; str::lines() режет и \r, и \n,
-    // но trim() дополнительно страхует от хвостового \r на старых macOS.
-    for line in stdout.lines() {
+    // `do shell script` по умолчанию превращает \n результата в одиночный \r,
+    // а str::lines() одиночный \r НЕ режет — делим вручную по обоим.
+    for line in stdout.split(['\r', '\n']) {
         let line = line.trim();
         if line.is_empty() {
             continue;
@@ -1293,7 +1324,7 @@ fn parse_privileged_output(stdout: &str, stderr: &str, success: bool) -> Removal
         }
     }
     // Старый/альтернативный путь: FAILED мог прийти в stderr osascript.
-    for line in stderr.lines() {
+    for line in stderr.split(['\r', '\n']) {
         let line = line.trim();
         if let Some(path) = line.strip_prefix("FAILED ") {
             classify_failed_path(&mut outcome, Path::new(path.trim()));
@@ -2352,5 +2383,45 @@ mod tests {
         // SIP/TCC у GarageBand — НЕ permission, admin не поможет.
         assert!(!is_permission_error("Operation not permitted"));
         assert!(!is_permission_error("no such file or directory"));
+    }
+
+    #[test]
+    fn parse_privileged_output_делит_по_одиночному_cr() {
+        let home = "/Users/x";
+        let out = format!(
+            "{home}/Library/Caches/a\rFAILED {home}/Library/Containers/c1\rFAILED {home}/Library/Caches/b"
+        );
+        let o = parse_privileged_output(&out, "", true);
+        assert_eq!(o.removed, vec![format!("{home}/Library/Caches/a")]);
+        assert_eq!(o.protected_paths, vec![format!("{home}/Library/Containers/c1")]);
+        assert_eq!(o.failed, vec![format!("{home}/Library/Caches/b")]);
+    }
+
+    #[test]
+    fn reconcile_отмена_пароля_не_теряется() {
+        let req = vec![PathBuf::from("/Applications/RootOwned.app"), PathBuf::from("/Users/x/Library/Caches/a")];
+        let parsed = parse_privileged_output("", "0:1: execution error: User canceled. (-128)", false);
+        let g = reconcile_privileged(&req, parsed);
+        assert!(g.removed.is_empty());
+        assert_eq!(g.failed.len(), 2, "оба пути должны попасть в failed");
+        assert!(g.error.as_deref().unwrap().contains("canceled"), "текст osascript сохранён");
+    }
+
+    #[test]
+    fn reconcile_мусор_в_stdout_не_становится_removed() {
+        let req = vec![PathBuf::from("/Users/x/Library/Caches/a")];
+        let parsed = parse_privileged_output("/etc/passwd\n/Users/x/Library/Caches/a\n", "", true);
+        let g = reconcile_privileged(&req, parsed);
+        assert_eq!(g.removed, vec!["/Users/x/Library/Caches/a".to_string()]);
+    }
+
+    #[test]
+    fn reconcile_оборванный_вывод_добивает_недостающие_в_failed() {
+        let req = vec![PathBuf::from("/Users/x/Library/Caches/a"), PathBuf::from("/Users/x/Library/Caches/b")];
+        let parsed = parse_privileged_output("/Users/x/Library/Caches/a\n", "", true);
+        let g = reconcile_privileged(&req, parsed);
+        assert_eq!(g.removed.len(), 1);
+        assert_eq!(g.failed, vec!["/Users/x/Library/Caches/b".to_string()]);
+        assert!(g.error.is_some());
     }
 }

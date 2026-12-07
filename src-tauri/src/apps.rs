@@ -754,8 +754,10 @@ pub fn privileged_path_safe(path: &Path) -> bool {
             _ => {}
         }
     }
+    // Апостроф разрешён: shell_quote экранирует его как '\'' (тест
+    // privileged_script_апостроф_в_имени_квотится_корректно).
     let s = path.to_string_lossy();
-    if s.contains('\'') || s.contains('\n') || s.contains('\r') {
+    if s.contains('\n') || s.contains('\r') {
         return false;
     }
     if let Some(home) = dirs::home_dir() {
@@ -763,9 +765,17 @@ pub fn privileged_path_safe(path: &Path) -> bool {
         if path.starts_with(&apps) && path != apps {
             return true;
         }
+        // Под ~/Library разрешены ТОЛЬКО корни хвостов (leftover_roots):
+        // вся остальная библиотека (`Keychains`, `Mail`, `Messages`, `Photos`,
+        // `CloudStorage`) удалять нельзя. Раньше гейт пускал любой путь под
+        // ~/Library — а это путь в привилегированный shell. Найдено на
+        // ревью 07.12.2026 (REVIEW M5) и подтверждено живой проверкой.
         let lib = home.join("Library");
         if path.starts_with(&lib) && path != lib {
-            return true;
+            return leftover_roots(&home).iter().any(|root| {
+                let root_path = home.join(root);
+                path.starts_with(&root_path) && path != root_path
+            });
         }
     }
     let sys_apps = Path::new("/Applications");
@@ -810,6 +820,12 @@ pub fn privileged_trash_script(paths: &[PathBuf]) -> String {
     let trash_dir = dirs::home_dir()
         .map(|h| h.join(".Trash"))
         .unwrap_or_else(|| PathBuf::from("/Users/Shared/.Trash"));
+    privileged_trash_script_in(&trash_dir, paths)
+}
+
+/// Та же генерация, но корзина передаётся снаружи: тест исполняет скрипт
+/// в песочнице и не трогает настоящую ~/.Trash.
+pub fn privileged_trash_script_in(trash_dir: &Path, paths: &[PathBuf]) -> String {
     let trash = shell_quote(&trash_dir.to_string_lossy());
     // Каждый путь квотится ОТДЕЛЬНО: склейка в один quoted-аргумент
     // превращает N путей в одно несуществующее имя с пробелами —
@@ -845,7 +861,7 @@ pub fn privileged_trash_script(paths: &[PathBuf]) -> String {
             // одинарные кавычки shell (экранируются отдельно).
             let nq = shell_quote(&name);
             format!(
-                "t={trash}/{nq}; i=1; while [ -e \"$t\" ]; do i=$((i+1)); t={trash}/{nq}\" $i\"; done; if mv -f {q} \"$t\" 2>/dev/null; then printf '%s\\n' {q}; else printf 'FAILED %s\\n' {q}; fi"
+                "t={trash}/{nq}; i=1; while [ -e \"$t\" ] || [ -L \"$t\" ]; do i=$((i+1)); t={trash}/{nq}\" $i\"; done; if mv -f {q} \"$t\" 2>/dev/null; then printf '%s\\n' {q}; else printf 'FAILED %s\\n' {q}; fi"
             )
         })
         .collect::<Vec<_>>()
@@ -1315,8 +1331,9 @@ mod tests {
         assert!(!privileged_path_safe(Path::new("/etc/passwd")));
         assert!(!privileged_path_safe(&home.join("Applications/../etc/passwd")));
         assert!(!privileged_path_safe(Path::new("/Applications")));
-        // Кавычка в имени не проходит гейт вообще — shell_quote не понадобится.
-        assert!(!privileged_path_safe(Path::new("/Applications/O'Brien.app")));
+        // Апостроф в имени допустим: shell_quote его экранирует.
+        assert!(privileged_path_safe(Path::new("/Applications/O'Brien.app")));
+        assert!(privileged_path_safe(Path::new("/Applications/Don't Starve.app")));
     }
 
     #[test]
@@ -1632,5 +1649,228 @@ mod tests {
         let sb = Sandbox::new("missing");
         assert_eq!(modified_time(&sb.path().join("nope"), false), None);
     }
-}
 
+    /// Разобрать `do shell script "<литерал>" with administrator privileges`
+    /// так, как это сделал бы AppleScript, и вернуть исходную shell-команду.
+    /// Любой другой escape или неэкранированная `"` внутри литерала — ошибка:
+    /// именно так скрипт ломался 07.12.2026.
+    #[cfg(unix)]
+    fn applescript_unescape(script: &str) -> Result<String, String> {
+        let head = "do shell script \"";
+        let tail = "\" with administrator privileges";
+        let body = script
+            .strip_prefix(head)
+            .and_then(|s| s.strip_suffix(tail))
+            .ok_or("скрипт не в форме do shell script \"…\" with administrator privileges")?;
+        let mut out = String::new();
+        let mut it = body.chars();
+        while let Some(c) = it.next() {
+            match c {
+                '\\' => match it.next() {
+                    Some('\\') => out.push('\\'),
+                    Some('"') => out.push('"'),
+                    other => return Err(format!("недопустимый escape: \\{other:?}")),
+                },
+                '"' => return Err("неэкранированная \" внутри литерала".into()),
+                c => out.push(c),
+            }
+        }
+        Ok(out)
+    }
+
+    #[cfg(unix)]
+    fn run_script(cmd: &str, cwd: &Path) -> (String, bool) {
+        let out = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(cmd)
+            .current_dir(cwd)
+            .output()
+            .expect("sh должен запускаться");
+        (String::from_utf8_lossy(&out.stdout).into_owned(), out.status.success())
+    }
+
+    /// Имена, на которых ломаются самодельные экранировщики.
+    /// Без `'`, перевода строки и управляющих: их гейт `privileged_path_safe`
+    /// отсекает раньше (см. отдельный тест на `'` ниже).
+    #[cfg(unix)]
+    const NASTY_NAMES: &[&str] = &[
+        "plain",
+        "with space",
+        "two  spaces",
+        "dollar $HOME ${HOME}",
+        "back`tick`",
+        "semi;touch PWNED1",
+        "amp & and && x",
+        "pipe | x > y < z",
+        "dq\"quote\"",
+        "back\\slash",
+        "back\\\"mix",
+        "pct %s %d",
+        "glob * ? [a]",
+        "-rf",
+        "--help",
+        "$(touch PWNED2)",
+        "кириллица Ёж",
+        "emoji 🙂",
+    ];
+
+    #[test]
+    #[cfg(unix)]
+    fn privileged_script_исполняется_и_не_выполняет_лишнего() {
+        let sb = Sandbox::new("script-valid");
+        let root = sb.path().to_path_buf();
+        let trash = root.join("trash");
+        fs::create_dir_all(&trash).unwrap();
+        let caches = root.join("Library/Caches");
+        fs::create_dir_all(&caches).unwrap();
+
+        for name in NASTY_NAMES {
+            let p = caches.join(name);
+            fs::create_dir_all(&p).unwrap();
+            fs::write(p.join("f"), b"x").unwrap();
+
+            let script = privileged_trash_script_in(&trash, &[p.clone()]);
+            let cmd = applescript_unescape(&script)
+                .unwrap_or_else(|e| panic!("{name:?}: AppleScript невалиден: {e}\n{script}"));
+            let (stdout, ok) = run_script(&cmd, &root);
+
+            assert!(ok, "{name:?}: shell упал: {stdout}");
+            assert_eq!(stdout, format!("{}\n", p.display()), "{name:?}: протокол вывода");
+            assert!(!p.exists(), "{name:?}: источник должен уехать");
+            assert!(trash.join(name).join("f").exists(), "{name:?}: должен лежать в корзине под своим именем");
+        }
+        // Ничего «лишнего» не исполнилось: ни `; touch`, ни `$(touch)`.
+        for marker in ["PWNED1", "PWNED2"] {
+            assert!(!root.join(marker).exists(), "{marker} создан — инъекция сработала");
+            assert!(!caches.join(marker).exists());
+            assert!(!trash.join(marker).exists());
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn privileged_script_каждая_из_escape_пар_валидна_для_applescript() {
+        // Любое имя из набора + одинарная кавычка (её shell_quote обязан
+        // уметь, даже если гейт её сейчас не пускает).
+        let trash = Path::new("/tmp/Trash with 'apos' and \"dq\"");
+        for name in NASTY_NAMES.iter().chain(&["apos'trophe", "''", "'; rm -rf /; '"]) {
+            let p = PathBuf::from("/Users/x/Library/Caches").join(name);
+            let script = privileged_trash_script_in(trash, &[p]);
+            applescript_unescape(&script).unwrap_or_else(|e| panic!("{name:?}: {e}"));
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn privileged_script_апостроф_в_имени_квотится_корректно() {
+        // shell_quote обязан справляться с `'` — тогда запрет `'` в
+        // privileged_path_safe лишний (он ломает «Don't Starve.app» и
+        // пользователей с `'` в имени домашнего каталога).
+        let sb = Sandbox::new("script-apos");
+        let root = sb.path().to_path_buf();
+        let trash = root.join("trash");
+        fs::create_dir_all(&trash).unwrap();
+        let p = root.join("Library/Caches/Don't Starve");
+        fs::create_dir_all(&p).unwrap();
+        let cmd = applescript_unescape(&privileged_trash_script_in(&trash, &[p.clone()])).unwrap();
+        let (stdout, ok) = run_script(&cmd, &root);
+        assert!(ok);
+        assert_eq!(stdout, format!("{}\n", p.display()));
+        assert!(trash.join("Don't Starve").exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn privileged_script_коллизии_имён_и_частичный_успех() {
+        let sb = Sandbox::new("script-collide");
+        let root = sb.path().to_path_buf();
+        let trash = root.join("trash");
+        fs::create_dir_all(trash.join("dup")).unwrap(); // старый «dup» уже в корзине
+        fs::create_dir_all(trash.join("dup 2")).unwrap(); // и «dup 2» тоже
+        let caches = root.join("Library/Caches");
+        let (dup, ok_item, ghost) = (caches.join("dup"), caches.join("ok"), caches.join("ghost"));
+        for d in [&dup, &ok_item] {
+            fs::create_dir_all(d).unwrap();
+            fs::write(d.join("f"), b"x").unwrap();
+        }
+        // ghost не существует: его `mv` обязан дать FAILED, а остальные — уехать.
+        let cmd = applescript_unescape(&privileged_trash_script_in(&trash, &[dup.clone(), ghost.clone(), ok_item.clone()])).unwrap();
+        let (stdout, ok) = run_script(&cmd, &root);
+        assert!(ok, "общий статус скрипта всегда 0: {stdout}");
+        let lines: Vec<&str> = stdout.lines().collect();
+        assert_eq!(
+            lines,
+            vec![
+                dup.to_string_lossy().as_ref(),
+                &format!("FAILED {}", ghost.display()),
+                ok_item.to_string_lossy().as_ref(),
+            ]
+        );
+        assert!(trash.join("dup 3").join("f").exists(), "должен занять первое свободное имя");
+        assert!(trash.join("ok").join("f").exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn privileged_script_битая_ссылка_в_корзине_не_считается_свободным_именем() {
+        // `[ -e ]` для битого симлинка ложно → имя считается свободным и `mv`
+        // либо падает, либо затирает. Тест красный, пока в скрипте нет `|| [ -L ]`.
+        let sb = Sandbox::new("script-dangling");
+        let root = sb.path().to_path_buf();
+        let trash = root.join("trash");
+        fs::create_dir_all(&trash).unwrap();
+        std::os::unix::fs::symlink("/nonexistent/target", trash.join("victim")).unwrap();
+        let p = root.join("Library/Caches/victim");
+        fs::create_dir_all(&p).unwrap();
+        let cmd = applescript_unescape(&privileged_trash_script_in(&trash, &[p.clone()])).unwrap();
+        let (stdout, _) = run_script(&cmd, &root);
+        assert_eq!(stdout, format!("{}\n", p.display()), "должно уехать как «victim 2»");
+        assert!(trash.join("victim 2").exists());
+        assert!(fs::symlink_metadata(trash.join("victim")).unwrap().file_type().is_symlink());
+    }
+
+    #[test]
+    fn privileged_path_safe_апостроф_и_широкий_гейт_зафиксированы() {
+        // Апостроф в домашнем каталоге не должен ломать все хвосты.
+        assert!(privileged_path_safe(Path::new("/Applications/Don't Starve.app")));
+        // Гейт сужен до корней leftover_roots() (см. REVIEW M5 и мой коммит
+        // «only allow deleting leftovers under known leftover roots»):
+        // `~/Library/Keychains` больше не проходит ни один гейт.
+        let home = dirs::home_dir().unwrap();
+        assert!(!privileged_path_safe(&home.join("Library/Keychains/login.keychain-db")));
+        assert!(!leftover_path_allowed(
+            &home.join("Library/Keychains/login.keychain-db"),
+            None
+        ));
+        // Лексический обход через `..` отсекается обоими гейтами.
+        assert!(!leftover_path_allowed(&home.join("Library/../.ssh/id_rsa"), None));
+        assert!(!privileged_path_safe(&home.join("Library/../.ssh/id_rsa")));
+    }
+
+    #[test]
+    fn leftover_name_matches_соседи_по_префиксу_известное_ограничение() {
+        // Верно не матчатся:
+        assert!(!leftover_name_matches("com.example.app2", "com.example.app", ""));
+        assert!(!leftover_name_matches("com.example.apphelper", "com.example.app", ""));
+        // Известное ограничение (REVIEW M4): сосед через точку матчится.
+        // Когда добавят сверку с установленными приложениями, перевернуть.
+        assert!(leftover_name_matches("com.google.Chrome.beta.plist", "com.google.Chrome", ""));
+    }
+
+    #[test]
+    fn classify_и_will_return_покрывают_все_виды() {
+        use LeftoverKind::*;
+        let table = [
+            (Support, Risk::Caution, false), (Scripts, Risk::Caution, false),
+            (Cache, Risk::Safe, true), (Container, Risk::Caution, false),
+            (Group, Risk::Keep, false), (Prefs, Risk::Caution, true),
+            (Logs, Risk::Safe, true), (State, Risk::Safe, true),
+            (Agents, Risk::Caution, true), (Cookies, Risk::Caution, true),
+            (Http, Risk::Caution, true), (Webkit, Risk::Caution, true),
+        ];
+        for (kind, risk, back) in table {
+            assert_eq!(classify_leftover(kind, true, 1024), risk, "{kind:?}");
+            assert_eq!(will_return(kind), back, "{kind:?}");
+        }
+    }
+}
