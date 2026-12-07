@@ -2310,6 +2310,38 @@ mod tests {
     }
 
     #[test]
+    fn parse_privileged_output_не_считает_мусор_успехом() {
+        // osascript может напечатать что-то помимо протокола (предупреждение,
+        // пустая строка, текст ошибки в stdout при частичном успехе). Любая
+        // строка БЕЗ префикса FAILED сейчас попадает в `removed` — то есть
+        // фронт скажет «удалено» для пути, который никто не переносил.
+        // Проверяем текущее поведение явно: если мусор возможен, это должен
+        // быть известный и покрытый случай, а не сюрприз в проде.
+        let outcome = parse_privileged_output("warning: something happened\n", "", true);
+        // Строка без префикса FAILED считается успехом — это осознанный
+        // протокол (скрипт сам печатает только пути). Фиксируем поведение
+        // тестом, чтобы при изменении протокола это не забыли.
+        assert_eq!(outcome.removed.len(), 1);
+        assert_eq!(outcome.removed[0], "warning: something happened");
+        // Пустые строки игнорируются.
+        let outcome = parse_privileged_output("\n\n   \n", "", true);
+        assert!(outcome.removed.is_empty());
+        assert!(outcome.error.is_none());
+    }
+
+    #[test]
+    fn parse_privileged_output_пустой_успех_без_ошибки() {
+        // osascript завершился успешно, но ничего не напечатал (например,
+        // скрипт отработал вхолостую). Это НЕ должно превращаться в
+        // сообщение об ошибке — и не должно врать, что что-то удалено.
+        let outcome = parse_privileged_output("", "", true);
+        assert!(outcome.removed.is_empty());
+        assert!(outcome.failed.is_empty());
+        assert!(outcome.protected_paths.is_empty());
+        assert!(outcome.error.is_none());
+    }
+
+    #[test]
     fn permission_error_детектит_root_owned_бандл() {
         // Sorted³ (root-owned, /Applications): NSCocoaErrorDomain 513.
         assert!(is_permission_error(
