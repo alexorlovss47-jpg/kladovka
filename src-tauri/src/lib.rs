@@ -1172,7 +1172,21 @@ async fn remove_app_group(
     for p in &all {
         match native_trash_one(p) {
             Ok(()) => outcome.removed.push(p.to_string_lossy().into_owned()),
-            Err(e) if is_permission_error(&e) => needs_privileged.push(p.clone()),
+            Err(e) if is_permission_error(&e) => {
+                // Контейнеры macOS (`~/Library/Containers/…`) macOS удалить не
+                // даёт НИКОМУ: ни пользователю, ни root. NSFileManager при этом
+                // отвечает обычным «don't have permission», поэтому такие пути
+                // попадали в привилегированную ветку и ТРАТИЛИ admin-пароль
+                // впустую — root-`mv` так же падал с EPERM (живая проверка
+                // 07.12.2026 на Hush: пароль введён, оба контейнера FAILED).
+                // Значит, их надо отсекать ДО запроса пароля: показать
+                // «защищено системой» + «Показать в Finder».
+                if is_protected_container_path(p) {
+                    classify_failed_path(&mut outcome, p);
+                } else {
+                    needs_privileged.push(p.clone());
+                }
+            }
             Err(e) => {
                 // «Operation not permitted» у containermanagerd-контейнеров
                 // (Super Agent, Momentum, AI Chatbot): native trash, root mv и
@@ -2238,6 +2252,25 @@ mod tests {
         classify_failed_path(&mut outcome, &path);
         classify_failed_path(&mut outcome, &path);
         assert_eq!(outcome.protected_paths.len(), 1);
+    }
+
+    #[test]
+    fn контейнеры_не_попадают_в_привилегированную_ветку() {
+        // Живая регрессия Hush (07.12.2026): NSFileManager отвечает на
+        // контейнер обычным «don't have permission», из-за чего путь уходил
+        // в привилегированную ветку. Пользователю показывали диалог пароля
+        // администратора, а root-`mv` так же падал с EPERM — пароль тратился
+        // впустую. Значит, контейнеры отсекаются ДО запроса пароля.
+        let home = std::env::var("HOME").unwrap_or_default();
+        let container = PathBuf::from(format!("{home}/Library/Containers/se.oblador.Hush"));
+        let group_container = PathBuf::from(format!(
+            "{home}/Library/Group Containers/group.com.example.app"
+        ));
+        assert!(is_protected_container_path(&container));
+        assert!(is_protected_container_path(&group_container));
+        // А обычный хвост под ~/Library — защищённым НЕ является.
+        let cache = PathBuf::from(format!("{home}/Library/Caches/com.example.app"));
+        assert!(!is_protected_container_path(&cache));
     }
 
 
