@@ -596,6 +596,23 @@ pub fn leftover_name_matches_with_installed(
     app_name: &str,
     installed_bundle_ids: &[String],
 ) -> bool {
+    leftover_name_matches_full(name, bundle_id, app_name, installed_bundle_ids, true)
+}
+
+/// Как `leftover_name_matches_with_installed`, но с явным флагом полноты
+/// списка установленных приложений.
+///
+/// `installed_complete = false` означает, что список неполон (каталог
+/// приложений не прочитался). Тогда fail-closed: подцель НЕ считается
+/// хвостом, пока не доказано обратное. Иначе при пустом списке любой чужой
+/// хвост (отдельная сборка приложения) выглядел бы как наш и был бы удалён.
+pub fn leftover_name_matches_full(
+    name: &str,
+    bundle_id: &str,
+    app_name: &str,
+    installed_bundle_ids: &[String],
+    installed_complete: bool,
+) -> bool {
     let bid = bundle_id.trim().to_lowercase();
     if bid.is_empty() {
         return false;
@@ -616,7 +633,11 @@ pub fn leftover_name_matches_with_installed(
                 .iter()
                 .any(|id| id.to_lowercase() == full_sub);
             if !is_other_app {
-                return true;
+                // Список неполон → fail-closed: подцель не трогаем.
+                if installed_complete {
+                    return true;
+                }
+                return false;
             }
         } else {
             // Хелперы без точки-разделителя: `com.google.ChromeHelper`.
@@ -646,7 +667,7 @@ pub fn leftover_name_matches_with_installed(
                 let is_other_app = installed_bundle_ids
                     .iter()
                     .any(|id| id.to_lowercase() == full_sub.to_lowercase());
-                if !is_other_app {
+                if !is_other_app && installed_complete {
                     return true;
                 }
             }
@@ -718,6 +739,18 @@ pub fn find_leftovers_named_with_installed(
     app_name: &str,
     installed_bundle_ids: &[String],
 ) -> Vec<LeftoverEntry> {
+    find_leftovers_named_full(home, bundle_id, app_name, installed_bundle_ids, true)
+}
+
+/// Как `find_leftovers_named_with_installed`, но с флагом полноты списка
+/// установленных приложений (см. `leftover_name_matches_full`).
+pub fn find_leftovers_named_full(
+    home: &Path,
+    bundle_id: &str,
+    app_name: &str,
+    installed_bundle_ids: &[String],
+    installed_complete: bool,
+) -> Vec<LeftoverEntry> {
     let bid = bundle_id.to_lowercase();
     let mut out: Vec<LeftoverEntry> = Vec::new();
     for root in leftover_roots(home) {
@@ -731,7 +764,7 @@ pub fn find_leftovers_named_with_installed(
                 && (root == "Library/Application Support"
                     || root == "Library/Application Scripts");
             let matched =
-                leftover_name_matches_with_installed(&name, &bid, if human_ok { app_name } else { "" }, installed_bundle_ids)
+                leftover_name_matches_full(&name, &bid, if human_ok { app_name } else { "" }, installed_bundle_ids, installed_complete)
                     || (root == "Library/Group Containers" && group_container_matches(&name, &bid));
             if !matched {
                 continue;
@@ -790,8 +823,8 @@ pub fn find_leftovers_named_with_installed_apps(
     let Some(home) = dirs::home_dir() else {
         return Vec::new();
     };
-    let installed = installed_bundle_ids();
-    find_leftovers_named_with_installed(&home, bundle_id, app_name, &installed)
+    let (installed, complete) = installed_bundle_ids_with_state();
+    find_leftovers_named_full(&home, bundle_id, app_name, &installed, complete)
 }
 
 /// Проверка пути хвоста перед удалением: под ~/Library, не сама Кладовка.
@@ -980,9 +1013,24 @@ pub fn privileged_trash_script_in(trash_dir: &Path, paths: &[PathBuf]) -> String
 /// «это отдельное установленное приложение?» иконки не нужны, а вызов
 /// идёт на каждый поиск хвостов.
 pub fn installed_bundle_ids() -> Vec<String> {
+    installed_bundle_ids_with_state().0
+}
+
+/// Bundle id установленных программ + признак полноты списка.
+///
+/// Полнота ВАЖНА: список нужен, чтобы отличить «хвост этой программы» от
+/// «хвоста отдельно установленного приложения». Если каталог приложений
+/// прочитать не удалось, список неполон, и доверять ему нельзя: при пустом
+/// списке любой чужой хвост выглядел бы как наш и был бы удалён. Поэтому
+/// неполный список → fail-closed (см. `leftover_name_matches_with_installed`):
+/// подцели не считаются хвостами, пока не доказано обратное.
+pub fn installed_bundle_ids_with_state() -> (Vec<String>, bool) {
     let mut out = Vec::new();
+    let mut complete = true;
     for dir in app_dirs() {
         let Ok(rd) = fs::read_dir(&dir) else {
+            // Каталог приложений недоступен — список неполон.
+            complete = false;
             continue;
         };
         for item in rd.flatten() {
@@ -1008,7 +1056,7 @@ pub fn installed_bundle_ids() -> Vec<String> {
             }
         }
     }
-    out
+    (out, complete)
 }
 
 /// Собрать список установленных программ.
@@ -2059,6 +2107,34 @@ mod tests {
             "com.google.chrome",
             "",
             &installed2
+        ));
+    }
+
+    #[test]
+    fn неполный_список_установленных_даёт_fail_closed() {
+        // Если каталог приложений не прочитан, список установленных пуст —
+        // и при пустом списке ЛЮБАЯ подцель выглядит как «наш хвост».
+        // Тогда удаление Chrome снесло бы хвост отдельной сборки
+        // `com.google.chrome.for.testing`. Поэтому при неполном списке
+        // подцели НЕ считаются хвостами (fail-closed).
+        let empty: Vec<String> = Vec::new();
+        assert!(
+            !leftover_name_matches_full(
+                "com.google.chrome.for.testing.plist",
+                "com.google.chrome",
+                "",
+                &empty,
+                false
+            ),
+            "при неполном списке подцель не должна считаться хвостом"
+        );
+        // Полный список — прежнее поведение.
+        assert!(leftover_name_matches_full(
+            "com.google.chrome.for.testing.plist",
+            "com.google.chrome",
+            "",
+            &empty,
+            true
         ));
     }
 
