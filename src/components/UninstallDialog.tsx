@@ -46,10 +46,14 @@ export function UninstallDialog({
 }: Props) {
   const denied = !!error && /permission|недостаточно прав/i.test(error);
   const needsAdmin = app.path.startsWith("/Applications/");
+  // Контейнеры macOS удалить из приложения нельзя в принципе (EPERM даже
+  // под root). Предупреждение показываем по САМОМУ факту таких путей в
+  // списке, а не по наличию ошибки: после чистки программы error может быть
+  // пустым, а контейнеры всё равно остались (живой случай Hush, 07.12.2026).
   const protectedLeftovers =
-    !!error &&
-    (/permission|недостаточно прав|protected|защищен|operation not permitted/i.test(error) ||
-      (leftovers?.some((l) => l.path.includes("/Containers/")) ?? false));
+    (leftovers?.some((l) => l.path.includes("/Containers/")) ?? false) ||
+    (error != null &&
+      /permission|недостаточно прав|protected|защищен|operation not permitted/i.test(error));
   return (
     // unslop-anything-ignore clickable-div
     <div className="modal-backdrop" onClick={busy ? undefined : onCancel}>

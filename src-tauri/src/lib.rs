@@ -1152,8 +1152,18 @@ async fn remove_app_group(
     }
 
     let mut all: Vec<PathBuf> = Vec::new();
+    // Программы, которых уже нет на диске (уехали в Корзину мимо нас,
+    // например её удалили вручную, пока Кладовка была открыта). Это НЕ отказ:
+    // считаем её убранной, чтобы диалог показал успех, а чистка хвостов
+    // продолжилась. Иначе весь заход падал на несуществующем пути, и хвосты
+    // тоже оставались (живая регрессия 07.12.2026, Hush).
+    let mut already_removed: Vec<String> = Vec::new();
     if let Some(p) = &app_path {
-        all.push(p.clone());
+        if p.exists() {
+            all.push(p.clone());
+        } else {
+            already_removed.push(p.to_string_lossy().into_owned());
+        }
     }
     all.extend(leftover_paths.iter().cloned());
 
@@ -1186,6 +1196,7 @@ async fn remove_app_group(
             }
         }
     }
+    outcome.removed.extend(already_removed);
     if !needs_privileged.is_empty() {
         match privileged_trash(&needs_privileged).await {
             Ok(group) => {
@@ -1230,6 +1241,11 @@ async fn remove_app_group(
     // protected_paths без failed — не ошибка потока: фронт покажет
     // отдельное предупреждение про защищённые контейнеры. Generic-error
     // синтезируем только по failed (как раньше).
+    //
+    // ВАЖНО: если программа удалилась, а остались только защищённые
+    // контейнеры — это НЕ «не удалось убрать всё». Заход успешен в части
+    // программы. Front-end по наличию protectedPaths покажет отдельное
+    // предупреждение; generic-error здесь его бы перебил.
     if outcome.error.is_none() && !outcome.failed.is_empty() {
         outcome.error = Some(format!(
             "Не удалось убрать всё: {}",

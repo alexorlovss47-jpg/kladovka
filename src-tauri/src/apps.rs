@@ -300,12 +300,24 @@ pub fn deletion_blocker(path: &Path, bundle_id: Option<&str>) -> Option<String> 
     if bundle_id == Some(KLADOVKA_BUNDLE_ID) {
         return Some("Кладовку нельзя удалить из неё самой".into());
     }
-    if !path.is_dir()
-        || !path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_lowercase().ends_with(".app"))
-            .unwrap_or(false)
-    {
+    // Имя проверяем ПЕРВЫМ, существование — вторым. Иначе уже удалённая
+    // программа (Hush.app в Корзине) даёт «не похоже на приложение»,
+    // и весь заход отменяется: ни программа, ни хвосты не убираются.
+    // Живая регрессия 07.12.2026 (Hush).
+    let looks_like_app = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase().ends_with(".app"))
+        .unwrap_or(false);
+    if !looks_like_app {
+        return Some("не похоже на приложение (.app)".into());
+    }
+    if !path.exists() {
+        // Программы уже нет (уехала в Корзину мимо нас) — это НЕ отказ:
+        // удалять нечего, но хвосты чистить надо. Возвращаем None,
+        // а вызывающий отдельно отметит, что программы не было.
+        return None;
+    }
+    if !path.is_dir() {
         return Some("не похоже на приложение (.app)".into());
     }
     let allowed = app_dirs();
@@ -727,12 +739,40 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// Экранирование shell-команды для вставки в строку AppleScript.
+///
+/// AppleScript-строка `do shell script "…"` заканчивается на первой НЕЭКРАНИРОВАННОЙ
+/// двойной кавычке. Поэтому каждый `"` внутри shell-команды должен прийти в
+/// исходнике как `\"`, а каждый `\` — как `\\`. Без этого скрипт рвался на
+/// середине (07.12.2026): `t="$HOME/.Trash/"name""` — AppleScript закрывал строку
+/// на кавычке после `.Trash/` и падал с синтаксической ошибкой.
+pub fn applescript_escape_shell(cmd: &str) -> String {
+    let mut out = String::with_capacity(cmd.len() + 16);
+    for ch in cmd.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 /// AppleScript для привилегированного перемещения в Корзину (Этап 2.2).
 ///
 /// Текст собирается ТОЛЬКО из путей, прошедших `privileged_path_safe`,
 /// каждый — через `shell_quote`. Перемещение в Корзину пользователя
-/// (`~/.Trash`), а не `rm`: восстановимо.
+/// (`<home>/.Trash`), а не `rm`: восстановимо.
+///
+/// Корзина передаётся АБСОЛЮТНЫМ путём: под `with administrator privileges`
+/// shell выполняется с правами root, и `~`/`$HOME` там указывают на
+/// `/var/root`, а не на домашний каталог пользователя. С `~/.Trash` файлы
+/// исчезали из поля зрения пользователя (в корзину root'а).
 pub fn privileged_trash_script(paths: &[PathBuf]) -> String {
+    let trash_dir = dirs::home_dir()
+        .map(|h| h.join(".Trash"))
+        .unwrap_or_else(|| PathBuf::from("/Users/Shared/.Trash"));
+    let trash = shell_quote(&trash_dir.to_string_lossy());
     // Каждый путь квотится ОТДЕЛЬНО: склейка в один quoted-аргумент
     // превращает N путей в одно несуществующее имя с пробелами —
     // `mv` падал с «No such file» даже после верного пароля (0.2.4).
@@ -747,18 +787,34 @@ pub fn privileged_trash_script(paths: &[PathBuf]) -> String {
     // идти в stdout: AppleScript `do shell script` при успешном завершении
     // молча выбрасывает shell-stderr, поэтому прежний `>&2` терял FAILED —
     // Disk Speed Test 06.12: root-`mv` падал, а парсер видел пустой результат.
+    //
+    // Имя в корзине может совпадать: `mv` в уже существующий каталог с тем
+    // же именем падает с «Directory not empty» — контейнер уезжал в корзину
+    // частично, а пользователь видел «удалилось, но висит». Живая регрессия
+    // 07.12.2026 (Hush): старый `se.oblador.Hush` лежал в корзине с мая,
+    // свежий контейнер с тем же именем — не мог переехать.
+    // Поэтому целевое имя подбираем УНИКАЛЬНЫМ: `имя`, `имя 2`, `имя 3`…
+    //
+    // Собираем ЧИСТУЮ shell-команду, а экранирование для AppleScript делаем
+    // один раз на всю команду (applescript_escape_shell). Иначе кавычки
+    // ломают строку `do shell script "…"` (07.12.2026).
     let moves = paths
         .iter()
         .map(|p| {
             let q = shell_quote(&p.to_string_lossy());
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            // Имя без кавычек: подставляем в shell-переменную через
+            // одинарные кавычки shell (экранируются отдельно).
+            let nq = shell_quote(&name);
             format!(
-                "if mv -f {q} ~/.Trash/ 2>/dev/null; then printf '%s\\n' {q}; else printf 'FAILED %s\\n' {q}; fi"
+                "t={trash}/{nq}; i=1; while [ -e \"$t\" ]; do i=$((i+1)); t={trash}/{nq}\" $i\"; done; if mv -f {q} \"$t\" 2>/dev/null; then printf '%s\\n' {q}; else printf 'FAILED %s\\n' {q}; fi"
             )
         })
         .collect::<Vec<_>>()
         .join("; ");
     format!(
-        "do shell script \"mkdir -p ~/.Trash; {moves}\" with administrator privileges"
+        "do shell script \"{}\" with administrator privileges",
+        applescript_escape_shell(&format!("mkdir -p {trash}; {moves}"))
     )
 }
 
@@ -1184,7 +1240,13 @@ mod tests {
         let script = privileged_trash_script(&paths);
         assert!(script.contains("with administrator privileges"));
         assert!(script.contains("'/Applications/My App.app'"), "script: {script}");
-        assert!(script.contains("~/.Trash"), "script: {script}");
+        // Корзина — абсолютный путь: под root `~` указывает на /var/root
+        // и файлы исчезали из корзины пользователя (07.12.2026).
+        let trash = dirs::home_dir().unwrap().join(".Trash");
+        assert!(
+            script.contains(&trash.to_string_lossy().to_string()),
+            "script: {script}"
+        );
     }
 
     #[test]
@@ -1214,9 +1276,103 @@ mod tests {
             !script.contains(">&2"),
             "FAILED нельзя прятать в stderr: {script}"
         );
+        // В исходнике AppleScript обратный слэш удвоен (\\ -> \\), потому
+        // что команда вставлена в строку `do shell script "…"`.
         assert!(
-            script.contains("printf 'FAILED %s\\n'"),
+            script.contains("printf 'FAILED %s\\\\n'"),
             "FAILED должен печататься в stdout: {script}"
+        );
+    }
+
+    // ---------- Регрессии 07.12.2026: живая жалоба на Hush ----------
+
+    #[test]
+    fn privileged_trash_script_не_использует_тильду() {
+        // Под `with administrator privileges` shell работает от root, и `~`
+        // там — это /var/root. С `~/.Trash` файл исчезал из корзины
+        // пользователя: «удалилось, а где оно?». Корзина — абсолютный путь.
+        let paths = vec![PathBuf::from("/Applications/My App.app")];
+        let script = privileged_trash_script(&paths);
+        assert!(
+            !script.contains("~/.Trash"),
+            "корзина должна быть абсолютным путём: {script}"
+        );
+        let home = dirs::home_dir().expect("home");
+        let trash = home.join(".Trash");
+        assert!(
+            script.contains(&trash.to_string_lossy().to_string()),
+            "в скрипте должен быть путь корзины {}: {script}",
+            trash.display()
+        );
+    }
+
+    #[test]
+    fn privileged_trash_script_подбирает_уникальное_имя() {
+        // Регрессия Hush: в корзине уже лежал `se.oblador.Hush` (с мая),
+        // и `mv` нового контейнера с тем же именем падал с
+        // «Directory not empty» — файл оставался на диске, а пользователь
+        // видел частичный успех. Значит, имя в корзине должно быть уникальным.
+        let paths = vec![PathBuf::from(
+            "/Users/x/Library/Containers/se.oblador.Hush",
+        )];
+        let script = privileged_trash_script(&paths);
+        assert!(
+            script.contains("while [ -e \\\"$t\\\" ]"),
+            "скрипт должен искать свободное имя: {script}"
+        );
+        assert!(
+            script.contains("mv -f"),
+            "перенос должен остаться на месте: {script}"
+        );
+    }
+
+    #[test]
+    fn privileged_trash_script_экранирует_кавычки_для_applescript() {
+        // Кавычки внутри shell-команды рвали строку `do shell script "…"`.
+        // Проверяем, что в исходнике AppleScript каждая " экранирована.
+        let paths = vec![PathBuf::from("/Applications/My \"Weird\" App.app")];
+        let script = privileged_trash_script(&paths);
+        // Внутри `do shell script "…"` не должно быть неэкранированной кавычки.
+        let start = script.find("do shell script \"").expect("префикс скрипта");
+        let rest = &script[start + "do shell script \"".len()..];
+        let end = rest.rfind("\" with administrator privileges").expect("суффикс");
+        let body = &rest[..end];
+        // Считаем неэкранированные кавычки: после каждой \" должна идти
+        // нечётное число обратных слэшей (т.е. кавычка экранирована).
+        let bytes: Vec<char> = body.chars().collect();
+        let mut unescaped = 0;
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == '"' {
+                let mut slashes = 0;
+                let mut j = i;
+                while j > 0 && bytes[j - 1] == '\\' {
+                    slashes += 1;
+                    j -= 1;
+                }
+                if slashes % 2 == 0 {
+                    unescaped += 1;
+                }
+            }
+            i += 1;
+        }
+        assert_eq!(unescaped, 0, "неэкранированные кавычки в скрипте: {script}");
+    }
+
+    #[test]
+    fn deletion_blocker_не_отказывает_уже_удалённой_программе() {
+        // Живая регрессия Hush: программа уже лежала в Корзине, а повторное
+        // нажатие «В корзину» падало с «не похоже на приложение (.app)»,
+        // и весь заход отменялся — хвосты тоже оставались.
+        let missing = PathBuf::from("/Applications/Definitely Missing.app");
+        assert!(
+            !missing.exists(),
+            "тест требует несуществующего пути"
+        );
+        assert_eq!(
+            deletion_blocker(&missing, Some("com.example.app")),
+            None,
+            "отсутствие программы — не отказ, а факт: её нечего удалять"
         );
     }
 
@@ -1392,3 +1548,4 @@ mod tests {
         assert_eq!(modified_time(&sb.path().join("nope"), false), None);
     }
 }
+
