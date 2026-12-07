@@ -561,12 +561,20 @@ pub struct FolderSize {
     pub bytes: u64,
     pub files: usize,
     pub dirs: usize,
+    /// Подсчёт НЕПОЛНЫЙ: часть каталогов прочитать не удалось (macOS
+    /// запрещает чтение содержимого контейнеров, Application Scripts и
+    /// прочего). Значит, показывать «0 Б» нельзя — размер неизвестен.
+    pub incomplete: bool,
 }
 
 /// Посчитать размер каталога рекурсивно, не следуя по симлинкам.
 ///
 /// Для больших деревьев это дорого, поэтому вызывать явно, а не при
 /// каждом листинге.
+///
+/// Каталоги, которые не удалось прочитать, НЕ пропускаются молча: выставляется
+/// `incomplete = true`. Иначе защищённый macOS каталог (контейнер приложения)
+/// выглядел бы как пустой — «0 Б», хотя внутри данные.
 pub fn folder_size(root: &Path) -> Result<FolderSize, String> {
     let mut out = FolderSize::default();
     let mut stack = vec![(root.to_path_buf(), 0usize)];
@@ -576,12 +584,19 @@ pub fn folder_size(root: &Path) -> Result<FolderSize, String> {
         }
         let rd = match fs::read_dir(&dir) {
             Ok(r) => r,
-            Err(_) => continue,
+            Err(_) => {
+                // Не прочитали — размер подсчитан не полностью.
+                out.incomplete = true;
+                continue;
+            }
         };
         for item in rd.flatten() {
             let ft = match item.file_type() {
                 Ok(t) => t,
-                Err(_) => continue,
+                Err(_) => {
+                    out.incomplete = true;
+                    continue;
+                }
             };
             if ft.is_dir() {
                 out.dirs += 1;

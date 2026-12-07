@@ -105,7 +105,7 @@ export function LeftoversPanel({
                 </span>
                 <span className="leftover-meta">
                   {l.files > 1 ? `${l.files} · ` : ""}
-                  {fmt(l.bytes)}
+                  {l.size_unknown ? t.leftoverSizeUnknown : fmt(l.bytes)}
                   {touched ? ` · ${touched}` : ""}
                   {l.will_return ? ` · ${t.leftoverWillReturn}` : ""}
                 </span>

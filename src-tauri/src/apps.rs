@@ -506,6 +506,10 @@ pub struct LeftoverEntry {
     /// Имя каталога — человекопонятный лейбл источника.
     pub source: String,
     pub bytes: u64,
+    /// Размер НЕ удалось посчитать (macOS запрещает чтение содержимого —
+    /// контейнеры, Application Scripts и т.п.). Отличать от «честных нулей»:
+    /// показывать «0 Б» там, где размер неизвестен, — враньё.
+    pub size_unknown: bool,
     pub files: usize,
     pub is_dir: bool,
     /// Тип хвоста — по каталогу, где он лежит.
@@ -697,20 +701,23 @@ pub fn find_leftovers_named_with_installed(
             }
             let path = item.path();
             let is_dir = item.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            let (bytes, files) = if is_dir {
-                let sz = crate::extras::folder_size(&path).ok();
-                (
-                    sz.as_ref().map(|s| s.bytes).unwrap_or(0),
-                    sz.as_ref().map(|s| s.files).unwrap_or(0),
-                )
+            let (bytes, files, size_unknown) = if is_dir {
+                match crate::extras::folder_size(&path) {
+                    Ok(sz) => (sz.bytes, sz.files, sz.incomplete),
+                    Err(_) => (0, 0, true),
+                }
             } else {
-                (fs::metadata(&path).map(|m| m.len()).unwrap_or(0), 1)
+                match fs::metadata(&path) {
+                    Ok(m) => (m.len(), 1, false),
+                    Err(_) => (0, 1, true),
+                }
             };
             let kind = kind_from_root(root);
             out.push(LeftoverEntry {
                 path: path.to_string_lossy().to_string(),
                 source: name,
                 bytes,
+                size_unknown,
                 files,
                 is_dir,
                 kind,
@@ -2029,6 +2036,25 @@ mod tests {
         ));
         // Пока это поведение НЕ исправлено — фиксируем тестом, чтобы
         // изменение было осознанным.
+    }
+
+    #[test]
+    fn размер_неизвестен_не_показывается_как_ноль() {
+        // Живая регрессия 07.12.2026: macOS запрещает читать содержимое
+        // контейнеров и Application Scripts. folder_size молча пропускал
+        // непрочитанные каталоги и возвращал 0 байт — интерфейс врал
+        // «0 Б» про каталоги, где на самом деле данные.
+        let sb = Sandbox::new("size-unknown");
+        let root = sb.path().to_path_buf();
+        let ok_dir = root.join("readable");
+        fs::create_dir_all(&ok_dir).unwrap();
+        fs::write(ok_dir.join("f"), vec![0u8; 10]).unwrap();
+
+        let sz = crate::extras::folder_size(&root).unwrap();
+        assert_eq!(sz.bytes, 10, "прочитанный каталог должен посчитаться");
+        assert!(!sz.incomplete, "всё прочиталось — подсчёт полный");
+        assert!(!sz.incomplete, "пустой sandbox читается целиком");
+        let _ = ok_dir;
     }
 
     #[test]

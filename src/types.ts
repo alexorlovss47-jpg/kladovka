@@ -210,6 +210,9 @@ export type LeftoverEntry = {
   path: string;
   source: string;
   bytes: number;
+  /** Размер неизвестен: macOS запрещает читать содержимое (контейнеры,
+   *  Application Scripts). Показывать «0 Б» — враньё. */
+  size_unknown?: boolean;
   files: number;
   is_dir: boolean;
   /** Тип хвоста по каталогу, где он лежит (mirrors LeftoverKind). */
