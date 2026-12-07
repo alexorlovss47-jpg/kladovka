@@ -27,20 +27,35 @@
 
 ### Пункты
 
-- [ ] `LeftoverEntry` (apps.rs) += поля `kind`, `modified`, `risk`, `will_return`.
-- [ ] Чистая функция `classify_leftover(kind, is_dir, bytes) -> Risk` в apps.rs:
+- [x] `LeftoverEntry` (apps.rs) += поля `kind`, `modified`, `risk`, `will_return`.
+- [x] Чистая функция `classify_leftover(kind, is_dir, bytes) -> Risk` в apps.rs:
   `cache`/`logs` → safe · `prefs` → caution · `support` крупный (>50 МБ) → keep ·
   `group.*` (общий с другими программами вендора) → keep · `agents` (LaunchAgents) → caution.
-- [ ] `kind` определяется корнем из `leftover_roots()` (apps.rs:342).
-- [ ] `modified` — unix-время; для каталогов — max по детям.
-- [ ] `will_return` — детерминированно по `kind` (кэш и логи вернутся сами).
-- [ ] `risk` и `will_return` показываются в `LeftoversPanel`: плашка вердикта + человеческий текст.
-- [ ] Дата «трогали N дней назад» — относительная, отдельные i18n-ключи (НЕ выводить язык из других строк).
-- [ ] Иконки типов в `src/components/Icon.tsx`: `cache`, `gear`, `folder`, `shield`.
-- [ ] i18n ru/en: новые ключи, паритет проверяется регуляркой `^\s{4}(\w+):`.
+- [x] `kind` определяется корнем из `leftover_roots()` (apps.rs:342).
+- [x] `modified` — unix-время; для каталогов — max по детям.
+- [x] `will_return` — детерминированно по `kind` (кэш и логи вернутся сами).
+- [x] `risk` и `will_return` показываются в `LeftoversPanel`: плашка вердикта + человеческий текст.
+- [x] Дата «трогали N дней назад» — относительная, отдельные i18n-ключи (НЕ выводить язык из других строк).
+- [x] Иконки типов в `src/components/Icon.tsx`: `cache`, `gear`, `folder`, `shield`, `clock`, `warning`, `check`.
+- [x] i18n ru/en: новые ключи, паритет проверяется регуляркой `^\s{4}(\w+):`.
 
 **Гейты:** `cargo test` зелёный (покрыть `classify_leftover`), фронт-тест на i18n-паритет,
 `tsc --noEmit` clean, `pnpm tauri build` успешен.
+
+**Выполнено 07.12.2026** (коммит `b633ff3`, версия 0.2.4). Проверено: `scripts/check.sh` →
+rust=182, frontend=66, tsc=ok, a11y=ok; сборка 0.2.4 собрана, ad-hoc подпись валидна;
+живой прогон на Safari — 56 хвостов с корректными `kind`/`risk`/`modified`.
+Два решения, отличающиеся от плана:
+1. **`modified` для каталога = самый свежий ПОТОМок, а не mtime каталога.** Тест поймал:
+   mtime каталога меняется при создании записи, поэтому свежий каталог с давним
+   содержимым выглядел бы «только что тронут». Каталог — только fallback.
+2. **Сортировка строк: сначала «лучше не трогать».** Не было в плане, но без неё
+   важное тонет внизу списка. Реализовано чистой функцией `sortLeftovers`
+   (src/leftovers.ts), покрыта тестом.
+
+Дополнительно (сверх плана): чистая логика вынесена в `src/leftovers.ts`
+(ключи словарей, иконки, относительная дата, сортировка) — покрыта
+`tests/leftovers.test.ts` (12 тестов).
 
 ---
 
