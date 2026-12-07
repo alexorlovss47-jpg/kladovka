@@ -613,6 +613,38 @@ pub fn leftover_name_matches_with_installed(
             if !is_other_app {
                 return true;
             }
+        } else {
+            // Хелперы без точки-разделителя: `com.google.ChromeHelper`.
+            // Такой bundle id — вспомогательный модуль САМОГО приложения
+            // (лежит внутри его .app), и его хвост должен уйти вместе с
+            // приложением. Раньше не матчился вовсе: `rest = "Helper"`,
+            // `starts_with('.') = false` — то есть хвост настоящего
+            // ChromeHelper оставался на диске навсегда (находка ревью
+            // 07.12.2026).
+            //
+            // Только CamelCase-форма `Helper` (конвенция Apple/Google) и
+            // только если helper не стоит как отдельное приложение:
+            // `com.example.apphelper` (нижний регистр) — не helper, а
+            // другая подцель, и её матчить нельзя.
+            //
+            // Регистр смотрим в ИСХОДНОМ имени: `n` уже в нижнем регистре,
+            // и `suffix == "Helper"` там никогда не сойдётся.
+            let orig_suffix = {
+                let orig = name
+                    .strip_prefix(bundle_id.trim())
+                    .or_else(|| name.strip_prefix(bundle_id))
+                    .unwrap_or("");
+                orig.strip_suffix(".plist").unwrap_or(orig)
+            };
+            if orig_suffix == "Helper" {
+                let full_sub = format!("{bid}Helper");
+                let is_other_app = installed_bundle_ids
+                    .iter()
+                    .any(|id| id.to_lowercase() == full_sub.to_lowercase());
+                if !is_other_app {
+                    return true;
+                }
+            }
         }
     }
     // Групповые контейнеры: <TeamID>.<bid> (и <TeamID>.<bid>.<подцель>).
@@ -2018,24 +2050,47 @@ mod tests {
     }
 
     #[test]
-    fn chromehelper_не_матчится_и_это_найденный_баг() {
-        // НАХОДКА ревью 07.12.2026: `com.google.ChromeHelper` НЕ матчится
-        // с `com.google.Chrome` — потому что между ними нет точки-разделителя
-        // (`ChromeHelper` ≠ `Chrome.helper`). Значит, хвост настоящего
-        // ChromeHelper-приложения останется на диске навсегда.
-        // Подтверждено на живом коде: rest = "helper", starts_with('.') = false.
-        assert!(!leftover_name_matches(
+    fn chromehelper_матчится_как_хвост_своего_приложения() {
+        // НАХОДКА ревью 07.12.2026 (исправлено): `com.google.ChromeHelper`
+        // НЕ матчился с `com.google.Chrome` — между ними нет точки-разделителя
+        // (`ChromeHelper` ≠ `Chrome.helper`), rest = "Helper",
+        // starts_with('.') = false. Значит, хвост настоящего ChromeHelper
+        // оставался на диске навсегда.
+        //
+        // Теперь матчится: helper — вспомогательный модуль САМОГО приложения
+        // (лежит внутри его .app), его хвост должен уйти вместе с ним.
+        assert!(leftover_name_matches(
             "com.google.ChromeHelper",
             "com.google.Chrome",
             ""
         ));
-        assert!(!leftover_name_matches(
+        assert!(leftover_name_matches(
             "com.google.ChromeHelper.plist",
             "com.google.Chrome",
             ""
         ));
-        // Пока это поведение НЕ исправлено — фиксируем тестом, чтобы
-        // изменение было осознанным.
+        // НО: если helper стоит как отдельное установленное приложение —
+        // это чужой хвост, трогать нельзя.
+        let installed = vec!["com.google.chromehelper".to_string()];
+        assert!(!leftover_name_matches_with_installed(
+            "com.google.ChromeHelper",
+            "com.google.Chrome",
+            "",
+            &installed
+        ));
+        // И нижний регистр — НЕ helper (конвенция `Helper` с большой буквы):
+        // `com.example.apphelper` матчиться не должен.
+        assert!(!leftover_name_matches(
+            "com.example.apphelper",
+            "com.example.app",
+            ""
+        ));
+        // Обычные слова после bundle id — тоже не helper.
+        assert!(!leftover_name_matches(
+            "com.example.appthing",
+            "com.example.app",
+            ""
+        ));
     }
 
     #[test]
