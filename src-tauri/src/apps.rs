@@ -384,6 +384,22 @@ pub enum Risk {
 /// Порог, после которого «support» считаем опасным для удаления.
 const SUPPORT_KEEP_BYTES: u64 = 50 * 1024 * 1024;
 
+/// Каталоги внутри `~/Library/Application Support`, которые удалять нельзя.
+///
+/// `Application Support` — разрешённый корень хвостов, но внутри него лежат
+/// системные каталоги Apple: `com.apple.sharedfilelist` (список избранного),
+/// `com.apple.HIToolbox`, `com.apple.AddressBook`. Их удаление ломает систему,
+/// и никакой bundle id программы с ними не связан — но гейт проходил.
+///
+/// Список ТОЧНЫЙ, а не «всё на com.apple.*»: настоящие хвосты Safari тоже
+/// начинаются с `com.apple.` (`com.apple.Safari`, `com.apple.Safari.*`), и
+/// их отрезать нельзя. Проверено на живых данных 07.12.2026.
+const PROTECTED_SUPPORT_DIRS: &[&str] = &[
+    "com.apple.sharedfilelist",
+    "com.apple.HIToolbox",
+    "com.apple.AddressBook",
+];
+
 /// Тип хвоста по корневому каталогу из `leftover_roots`.
 pub fn kind_from_root(root: &str) -> LeftoverKind {
     match root {
@@ -683,6 +699,13 @@ pub fn find_leftovers_named(bundle_id: &str, app_name: &str) -> Vec<LeftoverEntr
 /// SIP/TCC-флагами: обычный trash падает с «operation not permitted»,
 /// и это НЕ повод для admin-fallback — такие пути надо просто честно
 /// показать как недоступные (см. `trash_leftovers`).
+/// Путь хвоста разрешён к удалению?
+///
+/// Хвост живёт под `~/Library`, но ВСЯ `~/Library` — не свалка: там лежат
+/// `Keychains`, `Mail`, `Safari`, `Messages`, `Photos`, и удалять их нельзя.
+/// Поэтому разрешены только каталоги из `leftover_roots` — те самые, где
+/// реально лежат хвосты приложений. Путь вне списка (например
+/// `~/Library/Keychains`) отклоняется, даже если формально он под ~/Library.
 pub fn leftover_path_allowed(path: &Path, bundle_id: Option<&str>) -> bool {
     if bundle_id == Some(KLADOVKA_BUNDLE_ID) {
         return false;
@@ -691,7 +714,22 @@ pub fn leftover_path_allowed(path: &Path, bundle_id: Option<&str>) -> bool {
         return false;
     };
     let lib = home.join("Library");
-    path.starts_with(&lib) && path != lib && path.file_name().is_some()
+    if !path.starts_with(&lib) || path == lib || path.file_name().is_none() {
+        return false;
+    }
+    // Путь должен лежать под одним из известных корней хвостов.
+    leftover_roots(&home).iter().any(|root| {
+        let root_path = home.join(root);
+        path.starts_with(&root_path) && path != root_path
+    }) && !path.components().any(|c| {
+        // Системные каталоги внутри Application Support удалять нельзя:
+        // `com.apple.sharedfilelist` (избранное), `com.apple.HIToolbox`,
+        // `com.apple.AddressBook`. Их удаление ломает систему. Точный список
+        // (а не «всё на com.apple.*»): настоящие хвосты Safari тоже
+        // начинаются с `com.apple.` — `com.apple.Safari`, `com.apple.Safari.*`.
+        let name = c.as_os_str().to_string_lossy();
+        PROTECTED_SUPPORT_DIRS.iter().any(|p| name.eq_ignore_ascii_case(p))
+    })
 }
 
 /// Путь безопасен для привилегированного перемещения (Этап 2.2).
@@ -1217,6 +1255,53 @@ mod tests {
         assert!(!leftover_path_allowed(&good, Some(KLADOVKA_BUNDLE_ID)));
         let lib = home.join("Library");
         assert!(!leftover_path_allowed(&lib, Some("com.example.myapp")));
+    }
+
+    #[test]
+    fn leftover_path_allowed_не_пропускает_чужие_каталоги_библиотеки() {
+        // `~/Library` — не свалка. Внутри лежат Keychains, Mail, Safari,
+        // Messages, Photos: их удалять нельзя. Гейт принимает только пути
+        // под известными корнями хвостов (leftover_roots).
+        let home = dirs::home_dir().expect("нет домашней папки");
+        for forbidden in [
+            "Library/Keychains",
+            "Library/Mail",
+            "Library/Messages",
+            "Library/Photos",
+            "Library/Mobile Documents",
+            "Library/CloudStorage",
+            "Library/Application Support/com.apple.sharedfilelist",
+            "Library/Application Support/com.apple.HIToolbox",
+            "Library/Application Support/com.apple.AddressBook",
+        ] {
+            let path = home.join(forbidden);
+            assert!(
+                !leftover_path_allowed(&path, Some("com.example.myapp")),
+                "нельзя разрешать удаление {forbidden}"
+            );
+        }
+        // А настоящие хвосты — проходят.
+        for allowed in [
+            "Library/Caches/com.example.myapp",
+            "Library/Containers/com.example.myapp",
+            "Library/Application Support/com.example.myapp",
+            // Safari — настоящий хвост, хотя начинается с com.apple.
+            "Library/Application Support/com.apple.Safari",
+            "Library/Preferences/com.example.myapp.plist",
+            "Library/Group Containers/group.com.example.myapp",
+            "Library/HTTPStorages/com.example.myapp",
+        ] {
+            let path = home.join(allowed);
+            assert!(
+                leftover_path_allowed(&path, Some("com.example.myapp")),
+                "хвост {allowed} должен быть разрешён"
+            );
+        }
+        // Сам корень каталога — не хвост: удалять его нельзя.
+        assert!(!leftover_path_allowed(
+            &home.join("Library/Caches"),
+            Some("com.example.myapp")
+        ));
     }
 
     #[test]
