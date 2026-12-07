@@ -1044,12 +1044,44 @@ body,
   overflow: auto;
 }
 
+/* Список хвостов: своя прокрутка, футер с кнопками НЕ наезжает на строки.
+   Раньше .modal-actions накладывался на последнюю строку — строка обрезалась
+   после названия, без пути и метаданных. */
 .leftovers-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 240px;
-  overflow: auto;
+  max-height: 300px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Место под прокрутку, чтобы ползунок не наезжал на текст строки. */
+  padding-right: 4px;
+}
+
+/* Ползунок внутри списка хвостов делаем заметным: по умолчанию он тонет. */
+.leftovers-list::-webkit-scrollbar {
+  width: 10px;
+}
+
+.leftovers-list::-webkit-scrollbar-thumb {
+  background: var(--scroll-hover);
+  border-radius: 5px;
+  border: 2px solid var(--bg-2);
+}
+
+/* Футер диалога удаления — отдельная непрозрачная полоса с разделителем,
+   чтобы кнопки не выглядели наложенными прямо на строку списка. */
+.leftovers-footer {
+  position: sticky;
+  bottom: -18px;
+  margin: 10px -18px -18px;
+  padding: 10px 18px 14px;
+  background: var(--bg-2);
+  border-top: 1px solid var(--line);
+}
+
+.leftovers-footer .modal-actions {
+  margin-top: 0;
 }
 
 .leftover-row {
@@ -1165,7 +1197,8 @@ body,
 
 .leftover-meta {
   color: var(--text-dim);
-  font-size: 10.5px;
+  font-size: 11px;
+  line-height: 1.45;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

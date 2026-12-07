@@ -114,17 +114,19 @@ export function LeftoversPanel({
           );
         })}
       </div>
-      <div className="modal-actions">
-        <button className="act" disabled={busy} onClick={onCheckAll}>
-          {allChecked ? t.uncheckAll : t.checkAll}
-        </button>
-        <button
-          className="act danger"
-          disabled={busy || checked.size === 0}
-          onClick={() => onTrash([...checked])}
-        >
-          {t.leftoversTrash.replace("{count}", String(checked.size))}
-        </button>
+      <div className="leftovers-footer">
+        <div className="modal-actions">
+          <button className="act" disabled={busy} onClick={onCheckAll}>
+            {allChecked ? t.uncheckAll : t.checkAll}
+          </button>
+          <button
+            className="act danger"
+            disabled={busy || checked.size === 0}
+            onClick={() => onTrash([...checked])}
+          >
+            {t.leftoversTrash.replace("{count}", String(checked.size))}
+          </button>
+        </div>
       </div>
     </div>
   );
