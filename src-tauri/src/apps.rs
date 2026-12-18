@@ -8,10 +8,13 @@
 //!
 //! Всё чистое ядро — обычные функции, тестируется без Tauri.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+use crate::extras;
 
 /// Одна программа для сайдбара.
 #[derive(Debug, Clone, Serialize)]
@@ -25,6 +28,182 @@ pub struct AppEntry {
     pub version: Option<String>,
     /// PNG-иконка в кэше; None — показываем запасную иконку.
     pub icon: Option<String>,
+    /// Размер бандла из кэша; None — ещё не считали (НЕ «0 байт»).
+    pub size_bytes: Option<u64>,
+    /// Суммарный размер хвостов в ~/Library (из того же кэша).
+    pub leftovers_bytes: Option<u64>,
+    /// Число хвостов в ~/Library.
+    pub leftovers_count: usize,
+    /// Есть ли среди хвостов защищённые macOS контейнеры (убрать нельзя).
+    pub protected: bool,
+}
+
+// ---------- 0.2.5: след программы ----------
+
+/// Запись кэша размеров в `app-sizes.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AppSizeEntry {
+    /// Путь бандла на момент подсчёта (ключ).
+    pub path: String,
+    /// Размер бандла; None — посчитать не удалось.
+    pub bytes: Option<u64>,
+    /// Размер хвостов в ~/Library.
+    pub leftovers_bytes: u64,
+    /// Число хвостов.
+    pub leftovers_count: usize,
+    /// Есть ли среди хвостов защищённые системой (containermanagerd).
+    /// #[serde(default)] — старый кэш без поля всё ещё читается.
+    #[serde(default)]
+    pub protected: bool,
+    /// Unix-время записи кэша.
+    pub cached_at: i64,
+}
+
+/// Каталог кэша размеров: `~/Library/Caches/com.kladovka.desktop`.
+fn app_cache_dir() -> Option<PathBuf> {
+    dirs::home_dir().map(|h| h.join("Library/Caches/com.kladovka.desktop"))
+}
+
+/// Прочитать кэш размеров. Битый/отсутствующий файл — пустой кэш, без паники.
+pub fn read_app_sizes() -> HashMap<String, AppSizeEntry> {
+    let Some(path) = app_cache_dir().map(|d| d.join("app-sizes.json")) else {
+        return HashMap::new();
+    };
+    let Ok(text) = fs::read_to_string(&path) else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Записать кэш размеров АТОМАРНО в заданный каталог: временный файл + rename.
+///
+/// Обрыв записи не должен оставлять полупустой `app-sizes.json`: rename
+/// атомарен в пределах одной ФС, а `.part`-файл рядом гарантированно
+/// переименуем. `dir` параметр — ради тестов: песочница вместо реального
+/// `~/Library/Caches`.
+pub fn write_app_sizes_in(dir: &Path, cache: &HashMap<String, AppSizeEntry>) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = dir.join("app-sizes.json");
+    let tmp = path.with_extension("json.tmp");
+    let text = serde_json::to_string(cache).map_err(|e| e.to_string())?;
+    fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+/// Записать кэш размеров АТОМАРНО: временный файл + rename.
+///
+/// Обрыв записи не должен оставлять полупустой `app-sizes.json`: rename
+/// атомарен в пределах одной ФС, а `.part`-файл рядом гарантированно
+/// переименуем.
+pub fn write_app_sizes(cache: &HashMap<String, AppSizeEntry>) -> Result<(), String> {
+    let dir = app_cache_dir().ok_or("нет домашнего каталога")?;
+    write_app_sizes_in(&dir, cache)
+}
+
+/// Размер бандла с честным «не посчитали»: ошибка или отсутствие пути —
+/// `None`, а НЕ ноль. «Не считали» ≠ «0 байт» (правило 0.2.5).
+pub fn bundle_size(path: &Path) -> Option<u64> {
+    if fs::symlink_metadata(path).is_err() {
+        return None;
+    }
+    extras::folder_size(path).ok().map(|s| s.bytes)
+}
+
+/// Хвост защищён системой: containermanagerd-контейнер или защищённый
+/// системный каталог внутри Application Support (см. PROTECTED_SUPPORT_DIRS).
+/// Такие пути удалить нельзя ни отсюда, ни под root.
+pub fn is_protected_leftover_path(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    if s.contains("/Library/Containers/") || s.contains("/Library/Group Containers/") {
+        return true;
+    }
+    path.components().any(|c| {
+        let name = c.as_os_str().to_string_lossy();
+        PROTECTED_SUPPORT_DIRS.iter().any(|p| name.eq_ignore_ascii_case(p))
+    })
+}
+
+/// След программы для карточки «Подробнее» (0.2.5): размер бандла и хвосты.
+///
+/// `protected` — есть ли среди хвостов те, что macOS не даст удалить
+/// (containermanagerd-контейнеры и защищённые системные каталоги).
+#[derive(Debug, Clone, Serialize)]
+pub struct AppFootprint {
+    /// Размер бандла; None — «не считали» (показываем «посчитать»).
+    pub size_bytes: Option<u64>,
+    pub leftovers_bytes: u64,
+    pub leftovers_count: usize,
+    pub protected: bool,
+    pub leftovers: Vec<LeftoverEntry>,
+}
+
+/// Посчитать след программы и записать его в кэш в указанный каталог.
+///
+/// Раздельные `path`/`cache_dir` — ради тестов: песочница вместо реального
+/// `~/Library`. Возвращает `AppFootprint`; запись кэша Best effort:
+/// ошибка кэша не делает расчёт ошибки.
+pub fn app_footprint_in(
+    path: &Path,
+    bundle_id: Option<&str>,
+    app_name: &str,
+    home: &Path,
+    cache_dir: &Path,
+) -> AppFootprint {
+    let found = match bundle_id {
+        Some(bid) if !bid.trim().is_empty() => find_leftovers_named_in(home, bid, app_name),
+        _ => Vec::new(),
+    };
+    let protected = found
+        .iter()
+        .any(|l| is_protected_leftover_path(Path::new(&l.path)));
+    let entry = AppSizeEntry {
+        path: path.to_string_lossy().into_owned(),
+        bytes: bundle_size(path),
+        leftovers_bytes: found.iter().map(|l| l.bytes).sum(),
+        leftovers_count: found.len(),
+        protected,
+        cached_at: now_unix(),
+    };
+    let mut cache = read_app_sizes_from(cache_dir);
+    cache.insert(entry.path.clone(), entry.clone());
+    let _ = write_app_sizes_in(cache_dir, &cache);
+    AppFootprint {
+        size_bytes: entry.bytes,
+        leftovers_bytes: entry.leftovers_bytes,
+        leftovers_count: entry.leftovers_count,
+        protected,
+        leftovers: found,
+    }
+}
+
+/// Текущее unix-время в секундах (0 при сбое часов — не паника).
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Прочитать кэш размеров из заданного каталога (ради тестов).
+pub fn read_app_sizes_from(dir: &Path) -> HashMap<String, AppSizeEntry> {
+    let Ok(text) = fs::read_to_string(dir.join("app-sizes.json")) else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Живой расчёт следа для команды: реальный ~/Library и реальный кэш.
+///
+/// Вызывается ЛЕНИВО (по клику «Подробнее»), а не при старте: обход
+/// бандлов и хвостов занял бы десятки секунд.
+pub fn app_footprint(path_str: &str, bundle_id: Option<&str>, app_name: &str) -> AppFootprint {
+    let path = Path::new(path_str);
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+    let cache_dir = app_cache_dir().unwrap_or_else(|| PathBuf::from("/"));
+    app_footprint_in(path, bundle_id, app_name, &home, &cache_dir)
 }
 
 /// Каталоги со сканированием установленных программ.
@@ -1064,6 +1243,10 @@ pub fn installed_bundle_ids_with_state() -> (Vec<String>, bool) {
 /// Ошибки чтения отдельного бандла молча пропускаются: половина системных
 /// каталогов нечитаема, и это норма.
 pub fn list_apps() -> Vec<AppEntry> {
+    // Кэш размеров читаем ОДИН раз: размеры бандлов НЕ считаем при старте
+    // (обход 154 .app занял бы десятки секунд). В кэше нет записи —
+    // size_bytes = None, и UI показывает «посчитать», а не «0 байт».
+    let sizes = read_app_sizes();
     let mut out = Vec::new();
     for dir in app_dirs() {
         let rd = match fs::read_dir(&dir) {
@@ -1090,12 +1273,18 @@ pub fn list_apps() -> Vec<AppEntry> {
                 format!("{}-{bundle_name}", dir.file_name().map(|d| d.to_string_lossy().to_string()).unwrap_or_default())
             });
             let icon = extract_icon_to_cache(&path, &cache_key);
+            let shown = path.to_string_lossy().to_string();
+            let cached = sizes.get(&shown);
             out.push(AppEntry {
                 name,
-                path: path.to_string_lossy().to_string(),
+                path: shown,
                 bundle_id,
                 version,
                 icon,
+                size_bytes: cached.and_then(|c| c.bytes),
+                leftovers_bytes: cached.map(|c| c.leftovers_bytes),
+                leftovers_count: cached.map(|c| c.leftovers_count).unwrap_or(0),
+                protected: cached.map(|c| c.protected).unwrap_or(false),
             });
         }
     }
@@ -2199,6 +2388,107 @@ mod tests {
         assert!(!sz.incomplete, "всё прочиталось — подсчёт полный");
         assert!(!sz.incomplete, "пустой sandbox читается целиком");
         let _ = ok_dir;
+    }
+
+    // ---------- 0.2.5: след программы ----------
+
+    #[test]
+    fn кэш_размеров_пишется_и_читается_атомарно() {
+        let sb = Sandbox::new("sizes-cache");
+        let cache = sb.path().join("cache");
+        let mut map = HashMap::new();
+        map.insert(
+            "/Applications/Test.app".to_string(),
+            AppSizeEntry {
+                path: "/Applications/Test.app".into(),
+                bytes: Some(1234),
+                leftovers_bytes: 56,
+                leftovers_count: 2,
+                protected: false,
+                cached_at: 100,
+            },
+        );
+        write_app_sizes_in(&cache, &map).unwrap();
+        // Файт на месте, временный .tmp НЕ остался.
+        assert!(cache.join("app-sizes.json").is_file());
+        assert!(!cache.join("app-sizes.json.tmp").exists());
+        let got = read_app_sizes_from(&cache);
+        assert_eq!(got.get("/Applications/Test.app"), map.get("/Applications/Test.app"));
+    }
+
+    #[test]
+    fn битый_или_пустой_кэш_не_роняет_чтение() {
+        let sb = Sandbox::new("sizes-broken");
+        let cache = sb.path().join("cache");
+        fs::create_dir_all(&cache).unwrap();
+        // Пустой каталог — пустой кэш.
+        assert!(read_app_sizes_from(&cache).is_empty());
+        // Битый JSON — пустой кэш, без паники.
+        fs::write(cache.join("app-sizes.json"), b"{not json").unwrap();
+        assert!(read_app_sizes_from(&cache).is_empty());
+        // Чужие поля в записи игнорируются, обязательные читаются.
+        fs::write(
+            cache.join("app-sizes.json"),
+            br#"{"\/x.app":{"path":"\/x.app","bytes":7,"leftovers_bytes":3,"leftovers_count":1,"cached_at":5,"extra":true}}"#,
+        ).unwrap();
+        let got = read_app_sizes_from(&cache);
+        assert_eq!(got.get("/x.app").map(|e| e.bytes), Some(Some(7)));
+    }
+
+    #[test]
+    fn размер_бандла_несуществующему_пути_не_ноль() {
+        let sb = Sandbox::new("size-none");
+        // «Не считали» ≠ «0 байт»: отсутствующий путь — это None.
+        assert_eq!(bundle_size(&sb.path().join("no-such.app")), None);
+        let real = sb.path().join("Real.app");
+        fs::create_dir_all(real.join("Contents")).unwrap();
+        fs::write(real.join("Contents/bin"), vec![0u8; 42]).unwrap();
+        assert_eq!(bundle_size(&real), Some(42));
+    }
+
+    #[test]
+    fn след_программы_считает_хвосты_и_пишет_кэш() {
+        let sb = Sandbox::new("footprint");
+        let home = sb.path();
+        let app = home.join("Applications/Test.app");
+        fs::create_dir_all(app.join("Contents")).unwrap();
+        fs::write(app.join("Contents/bin"), vec![0u8; 100]).unwrap();
+        // Хвосты в синтетическом ~/Library: plist в Preferences и каталог
+        // в Caches (имя каталога = bundle_id — точное совпадение).
+        let bid = "com.test.app";
+        fs::create_dir_all(home.join("Library/Preferences")).unwrap();
+        fs::write(home.join("Library/Preferences").join(format!("{bid}.plist")), b"xy").unwrap();
+        let cache = home.join("Library/Caches").join(bid);
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join("blob.bin"), vec![0u8; 5]).unwrap();
+
+        let kdir = home.join("cache");
+        let fp = app_footprint_in(&app, Some(bid), "Test", home, &kdir);
+        assert_eq!(fp.size_bytes, Some(100));
+        assert_eq!(fp.leftovers_count, 2);
+        assert_eq!(fp.leftovers_bytes, 7, "5 байт кэша + 2 байта plist");
+        assert!(!fp.protected);
+        // Кэш записан и читается обратно.
+        let cached = read_app_sizes_from(&kdir);
+        let e = cached.get(&app.to_string_lossy().to_string()).expect("запись кэша");
+        assert_eq!(e.bytes, Some(100));
+        assert_eq!(e.leftovers_count, 2);
+    }
+
+    #[test]
+    fn след_защищённых_контейнеров_помечается() {
+        let sb = Sandbox::new("footprint-protected");
+        let home = sb.path();
+        let app = home.join("Applications/Prot.app");
+        fs::create_dir_all(&app).unwrap();
+        let bid = "com.test.prot";
+        let container = home.join("Library/Containers").join(bid);
+        fs::create_dir_all(&container).unwrap();
+        fs::write(container.join("db"), b"x").unwrap();
+
+        let fp = app_footprint_in(&app, Some(bid), "Prot", home, &home.join("cache"));
+        assert!(fp.protected, "containermanagerd-контейнер — protected");
+        assert_eq!(fp.leftovers_count, 1);
     }
 
     #[test]

@@ -968,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "file-manager"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "dirs 6.0.0",
  "filetime",

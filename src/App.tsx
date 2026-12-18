@@ -28,7 +28,8 @@ import { SettingsModal } from "./components/SettingsModal";
 import { CreateDialog } from "./components/CreateDialog";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { UninstallDialog } from "./components/UninstallDialog";
-import type { AppEntry, LeftoverEntry, RemovalOutcome } from "./types";
+import { AppFootprintModal } from "./components/AppFootprintModal";
+import type { AppEntry, AppFootprint, LeftoverEntry, RemovalOutcome } from "./types";
 import { OperationsPanel } from "./components/OperationsPanel";
 import { ContextMenu, type MenuTarget } from "./components/ContextMenu";
 import { PreviewPane } from "./components/PreviewPane";
@@ -64,7 +65,7 @@ export default function App() {
   setDateLocale(lang);
 
   const { prefs, update: updatePrefs } = usePrefs();
-  const { apps, reload: reloadApps } = useApps(true);
+  const { apps, setApps, reload: reloadApps } = useApps(true);
   const [home, setHome] = useState<string | null>(null);
   const [places, setPlaces] = useState<DiskInfo[]>([]);
   const [disks, setDisks] = useState<DiskInfo[]>([]);
@@ -73,6 +74,28 @@ export default function App() {
   const [newMenuPane, setNewMenuPane] = useState<string | null>(null);
   const [uninstall, setUninstall] = useState<{ app: AppEntry; error: string | null; busy: boolean; done: boolean; partial: boolean; protectedPaths: string[] } | null>(null);
   const [leftovers, setLeftovers] = useState<LeftoverEntry[] | null>(null);
+  // Карточка «След программы» (0.2.5): программа, для которой открыт просмотр.
+  const [footprintApp, setFootprintApp] = useState<AppEntry | null>(null);
+
+  // Пересчёт следа из карточки: обновляем размеры в списке программ,
+  // чтобы сайдбар сразу показал честные числа без перезапуска.
+  const onFootprintCalculated = useCallback((path: string, fp: AppFootprint) => {
+    setApps((prev) =>
+      prev
+        ? prev.map((a) =>
+            a.path === path
+              ? {
+                  ...a,
+                  size_bytes: fp.size_bytes,
+                  leftovers_bytes: fp.leftovers_bytes,
+                  leftovers_count: fp.leftovers_count,
+                  protected: fp.protected,
+                }
+              : a,
+          )
+        : prev,
+    );
+  }, []);
   // Выбранные хвосты живут здесь, а не в панели: главная кнопка диалога
   // убирает приложение и отмеченные хвосты одним групповым запросом.
   const [checkedLeftovers, setCheckedLeftovers] = useState<Set<string>>(new Set());
@@ -587,8 +610,8 @@ export default function App() {
         onGo={(path) => api.go(activeId, path)}
         onRemoveFavorite={favs.removeFavorite}
         onLaunchApp={(path) => invoke("open_path", { path }).catch(() => {})}
-        onRevealApp={(path) => invoke("reveal_path", { path }).catch(() => {})}
         onUninstallApp={(app) => setUninstall({ app, error: null, busy: false, done: false, partial: false, protectedPaths: [] })}
+        onAppDetails={(app) => setFootprintApp(app)}
       />
 
       <main className="main">
@@ -951,6 +974,19 @@ export default function App() {
             onConfirm={() => void confirmUninstall()}
             onCancel={() => setUninstall(null)}
             onTrashLeftovers={(paths) => void trashLeftovers(paths)}
+          />
+        )}
+
+        {footprintApp && !uninstall && (
+          <AppFootprintModal
+            t={t}
+            app={footprintApp}
+            onClose={() => setFootprintApp(null)}
+            onUninstall={(a) => {
+              setFootprintApp(null);
+              setUninstall({ app: a, error: null, busy: false, done: false, partial: false, protectedPaths: [] });
+            }}
+            onFootprint={onFootprintCalculated}
           />
         )}
       </main>

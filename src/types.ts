@@ -190,6 +190,24 @@ export type AppEntry = {
   bundle_id: string | null;
   version: string | null;
   icon: string | null;
+  /** Размер бандла из кэша; null — ещё не считали (НЕ «0 байт»). */
+  size_bytes: number | null;
+  /** Суммарный размер хвостов в ~/Library (из того же кэша). */
+  leftovers_bytes: number | null;
+  /** Число хвостов в ~/Library. */
+  leftovers_count: number;
+  /** Есть ли среди хвостов защищённые macOS контейнеры (убрать нельзя). */
+  protected: boolean;
+};
+
+/** След программы (зеркалит AppFootprint из apps.rs). */
+export type AppFootprint = {
+  /** Размер бандла; null — «не считали» (показываем «посчитать»). */
+  size_bytes: number | null;
+  leftovers_bytes: number;
+  leftovers_count: number;
+  protected: boolean;
+  leftovers: LeftoverEntry[];
 };
 
 /** Итог группового удаления (зеркалит RemovalOutcome из lib.rs).

@@ -999,6 +999,38 @@ async fn list_apps_command() -> Vec<AppEntry> {
         .unwrap_or_default()
 }
 
+/// След программы (0.2.5): размер бандла, след в ~/Library и его список.
+///
+/// Расчёт живой, а не из кэша: карточка «Подробнее» открывается по клику,
+/// и пользователь ждёт честное число, а не вчерашний кэш. Результат
+/// кладётся в кэш, чтобы сайдбар при следующем старте показывал размеры.
+#[tauri::command]
+async fn app_footprint(
+    path: String,
+    bundle_id: Option<String>,
+    app_name: Option<String>,
+) -> Result<apps::AppFootprint, String> {
+    let p = expand(&path);
+    // Гейт как у удаления: считаем только программы из каталогов приложений.
+    // Иначе команда стала бы «посчитать размер любой папки на диске».
+    if p.extension().map(|e| e != "app").unwrap_or(true) {
+        return Err("путь не похож на программу (.app)".into());
+    }
+    // deletion_blocker здесь НЕ зовём: он отказывает и для самой Кладовки,
+    // а след нам нужен только на чтение. Гейт — только каталоги приложений.
+    let in_apps = ["/Applications", "~/Applications"]
+        .iter()
+        .any(|d| p.starts_with(expand(d)));
+    if !in_apps {
+        return Err("программа вне /Applications и ~/Applications".into());
+    }
+    let name = app_name.unwrap_or_default();
+    let shown = p.to_string_lossy().to_string();
+    tokio::task::spawn_blocking(move || apps::app_footprint(&shown, bundle_id.as_deref(), &name))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Открыть файл системным приложением.
 #[tauri::command]
 async fn open_path(path: String) -> Result<(), String> {
@@ -1867,6 +1899,7 @@ pub fn run() {
             special_dirs,
             disk_info,
             list_apps_command,
+            app_footprint,
             uninstall_app,
             uninstall_app_group,
             find_app_leftovers,

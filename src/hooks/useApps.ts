@@ -18,6 +18,8 @@ export function filterApps(apps: AppEntry[], q: string): AppEntry[] {
 }
 
 export function useApps(enabled: boolean) {
+  // setApps наружу — для точечного обновления одной программы после
+  // пересчёта её следа (0.2.5), без повторного полного скана.
   const [apps, setApps] = useState<AppEntry[] | null>(null);
 
   useEffect(() => {
@@ -37,5 +39,5 @@ export function useApps(enabled: boolean) {
       .catch(() => {});
   }, []);
 
-  return { apps, reload };
+  return { apps, setApps, reload };
 }

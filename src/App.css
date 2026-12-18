@@ -214,11 +214,79 @@ body,
   padding-bottom: 4px;
 }
 
+/* Кнопка «⋯» (0.2.5 — «Подробнее»). Появляется при наведении на строку
+   программы, но видна и на тач-устройствах (hover там не работает) —
+   поэтому по умолчанию полупрозрачная, а не спрятанная. */
+.app-menu-btn {
+  margin-left: auto;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--text-dim);
+  opacity: 0.45;
+  line-height: 1;
+}
+
+.app-item:hover .app-menu-btn,
+.app-menu-btn:focus-visible {
+  opacity: 1;
+  background: var(--bg-3);
+}
+
+/* Карточка «След программы» (0.2.5). */
+.footprint-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0;
+}
+
+.footprint-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.footprint-label {
+  color: var(--text-dim);
+}
+
+.footprint-value {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Футер карточки — тот же разделитель, что у диалога удаления. */
+.footprint-footer {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.footprint-footer .modal-actions {
+  margin-top: 0;
+}
+
 .app-ico {
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--text-dim);
+}
+
+/* Размер программы в строке сайдбара (0.2.5). */
+.app-size {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+/* «⋯» стоит правее размера и не должен его толкать. */
+.app-menu-btn {
+  margin-left: 4px;
 }
 
 .app-ico img {

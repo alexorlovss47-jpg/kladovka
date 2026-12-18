@@ -18,8 +18,9 @@ type Props = {
   onGo: (path: string) => void;
   onRemoveFavorite: (path: string) => void;
   onLaunchApp: (path: string) => void;
-  onRevealApp: (path: string) => void;
   onUninstallApp: (app: AppEntry) => void;
+  /** Карточка «След программы» (0.2.5): размер и хвосты без удаления. */
+  onAppDetails: (app: AppEntry) => void;
 };
 
 export function Sidebar({
@@ -32,8 +33,8 @@ export function Sidebar({
   onGo,
   onRemoveFavorite,
   onLaunchApp,
-  onRevealApp,
   onUninstallApp,
+  onAppDetails,
 }: Props) {
   const fmtSize = fmtSizeWith(t);
   const [appsOpen, setAppsOpen] = useState(false);
@@ -119,7 +120,7 @@ export function Sidebar({
                       ev.preventDefault();
                       onUninstallApp(a);
                     }}
-                    title={`${a.name}${a.version ? ` — ${t.appsVersion} ${a.version}` : ""}\n${a.path}\n${t.appsTrash}: ${t.ctxHint}`}
+                    title={`${a.name}${a.version ? ` — ${t.appsVersion} ${a.version}` : ""}\n${a.path}\n${t.appsTrash}: ${t.ctxHint}\n${t.appsDetails}: ${t.ctxHint}`}
                   >
                     <span className="side-ico app-ico">
                       {url ? (
@@ -129,20 +130,26 @@ export function Sidebar({
                       )}
                     </span>
                     <span className="disk-name">{a.name}</span>
+                    {/* Размер — из кэша, если уже считали; «не считали»
+                        не показываем как «0 байт» (правило 0.2.5). */}
+                    {a.size_bytes !== null && (
+                      <span className="app-size">{fmtSize(a.size_bytes)}</span>
+                    )}
                     <span
                       className="app-menu-btn"
                       role="button"
                       tabIndex={0}
-                      aria-label={t.appsReveal}
+                      aria-label={t.appsDetails}
+                      title={t.appsDetails}
                       onClick={(ev) => {
                         ev.stopPropagation();
-                        onRevealApp(a.path);
+                        onAppDetails(a);
                       }}
                       onKeyDown={(ev) => {
                         if (ev.key === "Enter" || ev.key === " ") {
                           ev.preventDefault();
                           ev.stopPropagation();
-                          onRevealApp(a.path);
+                          onAppDetails(a);
                         }
                       }}
                     >

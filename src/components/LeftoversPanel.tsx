@@ -33,6 +33,11 @@ type Props = {
   onClose?: () => void;
   /** После успешного удаления программы закрывающая кнопка — «Готово», не «Отмена». */
   completed?: boolean;
+  /**
+   * Режим просмотра (0.2.5, карточка «След программы»): чекбоксы и
+   * кнопки удаления не рисуются вовсе — панель только показывает.
+   */
+  readOnly?: boolean;
 };
 
 export function LeftoversPanel({
@@ -45,6 +50,7 @@ export function LeftoversPanel({
   busy,
   onClose,
   completed = false,
+  readOnly = false,
 }: Props) {
   const fmt = useMemo(() => fmtSizeWith(t), [t]);
   // Фиксируем «сейчас» один раз на отрисовку — иначе каждая строка считала
@@ -81,14 +87,17 @@ export function LeftoversPanel({
       <div className="leftovers-list">
         {ordered.map((l) => {
           const touched = touchedText(t, l.modified, now);
+          const Row = readOnly ? "div" : "label";
           return (
-            <label key={l.path} className="leftover-row">
-              <input
-                type="checkbox"
-                checked={checked.has(l.path)}
-                disabled={busy}
-                onChange={() => onToggle(l.path)}
-              />
+            <Row key={l.path} className="leftover-row">
+              {!readOnly && (
+                <input
+                  type="checkbox"
+                  checked={checked.has(l.path)}
+                  disabled={busy}
+                  onChange={() => onToggle(l.path)}
+                />
+              )}
               <span className={`leftover-kind risk-${l.risk}`} title={t[riskHintKey(l.risk)]}>
                 <Icon name={kindIcon(l.kind)} size={14} />
               </span>
@@ -110,24 +119,26 @@ export function LeftoversPanel({
                   {l.will_return ? ` · ${t.leftoverWillReturn}` : ""}
                 </span>
               </span>
-            </label>
+            </Row>
           );
         })}
       </div>
-      <div className="leftovers-footer">
-        <div className="modal-actions">
-          <button className="act" disabled={busy} onClick={onCheckAll}>
-            {allChecked ? t.uncheckAll : t.checkAll}
-          </button>
-          <button
-            className="act danger"
-            disabled={busy || checked.size === 0}
-            onClick={() => onTrash([...checked])}
-          >
-            {t.leftoversTrash.replace("{count}", String(checked.size))}
-          </button>
+      {!readOnly && (
+        <div className="leftovers-footer">
+          <div className="modal-actions">
+            <button className="act" disabled={busy} onClick={onCheckAll}>
+              {allChecked ? t.uncheckAll : t.checkAll}
+            </button>
+            <button
+              className="act danger"
+              disabled={busy || checked.size === 0}
+              onClick={() => onTrash([...checked])}
+            >
+              {t.leftoversTrash.replace("{count}", String(checked.size))}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

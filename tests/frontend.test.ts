@@ -417,10 +417,11 @@ test("диапазон работает на путях, а не на имена
 // ---------- программы (сайдбар) ----------
 
 test("фильтр программ: подстрока без учёта регистра, пустой запрос — всё", () => {
+  const base = { size_bytes: null, leftovers_bytes: null, leftovers_count: 0, protected: false };
   const apps: AppEntry[] = [
-    { name: "AmneziaVPN", path: "/Applications/AmneziaVPN.app", bundle_id: null, version: null, icon: null },
-    { name: "Кладовка", path: "/Applications/Kladovka.app", bundle_id: null, version: null, icon: null },
-    { name: "box drive", path: "/Applications/Box.app", bundle_id: null, version: null, icon: null },
+    { ...base, name: "AmneziaVPN", path: "/Applications/AmneziaVPN.app", bundle_id: null, version: null, icon: null },
+    { ...base, name: "Кладовка", path: "/Applications/Kladovka.app", bundle_id: null, version: null, icon: null },
+    { ...base, name: "box drive", path: "/Applications/Box.app", bundle_id: null, version: null, icon: null },
   ];
   assert.equal(filterApps(apps, "").length, 3);
   assert.equal(filterApps(apps, "  ").length, 3, "пробелы — не фильтр");
@@ -431,7 +432,12 @@ test("фильтр программ: подстрока без учёта рег
 });
 
 test("в словарях есть ключи раздела программ", () => {
-  for (const k of ["appsSection", "appsFilter", "appsEmpty", "appsNoMatch", "appsVersion"]) {
+  for (const k of [
+    "appsSection", "appsFilter", "appsEmpty", "appsNoMatch", "appsVersion",
+    "appsDetails", "footprintTitle", "footprintBundleSize", "footprintLeftovers",
+    "footprintLeftoversSummary", "footprintNotCounted", "footprintCalculate",
+    "footprintCalculating", "footprintProtectedWarn", "footprintNone", "footprintTotal",
+  ]) {
     assert.ok(k in dict.ru && k in dict.en, `нет ключа ${k}`);
   }
 });
