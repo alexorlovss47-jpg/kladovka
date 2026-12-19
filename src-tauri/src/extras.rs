@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -551,6 +552,364 @@ pub fn compare_dirs(left: &Path, right: &Path) -> Result<DirDiff, String> {
         different,
         same,
     })
+}
+
+// ==================== 0.2.6: «объяснить, что здесь лежит» ====================
+
+/// Категории файлов для разбивки папки.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KindCat {
+    Doc,
+    Media,
+    Code,
+    Archive,
+    App,
+    Other,
+}
+
+/// Порядок строк в разбивке: от частого к редкому, «Прочее» последняя.
+pub const KIND_ORDER: [KindCat; 6] = [
+    KindCat::Doc,
+    KindCat::Media,
+    KindCat::Code,
+    KindCat::Archive,
+    KindCat::App,
+    KindCat::Other,
+];
+
+/// Одна строка разбивки.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct KindRow {
+    pub kind: KindCat,
+    pub bytes: u64,
+    pub files: usize,
+}
+
+/// Топ самых крупных файлов.
+#[derive(Debug, Clone, Serialize)]
+pub struct BigFile {
+    pub path: String,
+    pub bytes: u64,
+    /// Unix-время изменения; 0 — не удалось определить.
+    pub modified: i64,
+    /// Файл не открывался дольше порога «старости» (mtime как прокси).
+    pub is_old: bool,
+}
+
+/// Полный разбор папки.
+#[derive(Debug, Clone, Serialize)]
+pub struct KindBreakdown {
+    pub root: String,
+    /// Строки только по непустым категориям, в порядке KIND_ORDER.
+    pub rows: Vec<KindRow>,
+    pub total_bytes: u64,
+    pub total_files: usize,
+    pub big: Vec<BigFile>,
+    /// Файлы старше порога (mtime): байты и количество.
+    pub stale_bytes: u64,
+    pub stale_files: usize,
+    /// Часть дерева прочитать не удалось (права macOS, глубина, лимит):
+    /// числа неполные. Показывать «размер неизвестен», а не «0 Б».
+    pub incomplete: bool,
+    /// Unix-время расчёта.
+    pub calculated_at: i64,
+}
+
+/// Разбивка файла по категориям. Пустая строка — «Прочее».
+fn category_of(ext: &str) -> KindCat {
+    match ext {
+        // Документы
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "odt" | "ods" | "odp"
+        | "rtf" | "pages" | "numbers" | "key" | "txt" | "md" | "csv" | "epub" | "mobi" => KindCat::Doc,
+        // Медиа
+        "jpg" | "jpeg" | "png" | "gif" | "heic" | "heif" | "webp" | "tiff" | "tif" | "bmp"
+        | "svg" | "ico" | "raw" | "cr2" | "nef" | "arw" | "dng"
+        | "mp3" | "aac" | "flac" | "wav" | "aiff" | "aif" | "m4a" | "ogg" | "opus" | "wma"
+        | "mp4" | "mov" | "mkv" | "avi" | "webm" | "m4v" | "wmv" | "flv" => KindCat::Media,
+        // Код и текстовые конфиги
+        "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "go" | "c" | "cpp" | "cc" | "cxx" | "h"
+        | "hpp" | "java" | "kt" | "swift" | "rb" | "php" | "sh" | "bash" | "zsh" | "fish"
+        | "ps1" | "sql" | "html" | "css" | "scss" | "less" | "json" | "yaml" | "yml" | "toml"
+        | "xml" | "ini" | "cfg" | "conf" | "lock" | "lua" | "pl" | "pm" | "r" | "m" | "mm"
+        | "dart" | "vue" | "svelte" | "astro" | "dockerfile" | "makefile" | "gradle" => KindCat::Code,
+        // Архивы и образы
+        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "dmg" | "iso"
+        | "pkg" | "sit" | "sitx" => KindCat::Archive,
+        // Программы: .app-бандлы в листинге помечаются расширением "app".
+        "app" => KindCat::App,
+        _ => KindCat::Other,
+    }
+}
+
+/// Лимит обхода: чтобы «объяснить» не превратилось в минутный расчёт.
+const BREAKDOWN_MAX_FILES: usize = 100_000;
+const BREAKDOWN_MAX_DIRS: usize = 20_000;
+/// Защита от зацикливания на глубоких структурах.
+const BREAKDOWN_MAX_DEPTH: usize = 64;
+/// Сколько топ-файлов возвращать.
+pub const BIG_FILES_LIMIT: usize = 5;
+/// Порог «мёртвых» файлов по умолчанию.
+pub const STALE_DAYS_DEFAULT: u64 = 90;
+
+/// Обход дерева с агрегацией по категориям. Симлинки НЕ обходим (иначе
+/// циклы и задвоение) и не считаем. Непрочитаемые каталоги помечают
+/// `incomplete`, а не молча пропускаются.
+pub fn kind_breakdown(root: &Path, stale_days: u64) -> Result<KindBreakdown, String> {
+    let stale_secs = (stale_days as i64).saturating_mul(86_400);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+
+    let mut agg: HashMap<KindCat, (u64, usize)> = HashMap::new();
+    let mut total_bytes = 0u64;
+    let mut total_files = 0usize;
+    let mut stale_bytes = 0u64;
+    let mut stale_files = 0usize;
+    let mut incomplete = false;
+    // Топ-5: маленький отсортированный вектор.
+    let mut big: Vec<BigFile> = Vec::with_capacity(BIG_FILES_LIMIT);
+
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    let mut dirs_seen = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        dirs_seen += 1;
+        if dirs_seen > BREAKDOWN_MAX_DIRS {
+            incomplete = true;
+            break;
+        }
+        let rd = match fs::read_dir(&dir) {
+            Ok(r) => r,
+            Err(_) => {
+                incomplete = true;
+                continue;
+            }
+        };
+        for item in rd.flatten() {
+            if total_files >= BREAKDOWN_MAX_FILES {
+                incomplete = true;
+                break;
+            }
+            let ft = match item.file_type() {
+                Ok(t) => t,
+                Err(_) => {
+                    incomplete = true;
+                    continue;
+                }
+            };
+            // file_type() не следует по симлинкам — то, что нужно.
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                if depth + 1 > BREAKDOWN_MAX_DEPTH {
+                    incomplete = true;
+                    continue;
+                }
+                stack.push((item.path(), depth + 1));
+                continue;
+            }
+            if !ft.is_file() {
+                continue; // сокеты, fifo и прочее — не файлы
+            }
+            let p = item.path();
+            let meta = match fs::symlink_metadata(&p) {
+                Ok(m) => m,
+                Err(_) => {
+                    incomplete = true;
+                    continue;
+                }
+            };
+            total_files += 1;
+            let bytes = meta.len();
+            total_bytes += bytes;
+            let ext = p
+                .extension()
+                .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            let cat = category_of(&ext);
+            let e = agg.entry(cat).or_insert((0, 0));
+            e.0 += bytes;
+            e.1 += 1;
+
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let is_old = modified > 0 && now - modified > stale_secs;
+            if is_old {
+                stale_bytes += bytes;
+                stale_files += 1;
+            }
+
+            if big.len() < BIG_FILES_LIMIT {
+                big.push(BigFile {
+                    path: p.to_string_lossy().into_owned(),
+                    bytes,
+                    modified,
+                    is_old,
+                });
+                big.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+            } else if let Some(last) = big.last_mut().filter(|b| bytes > b.bytes) {
+                *last = BigFile {
+                    path: p.to_string_lossy().into_owned(),
+                    bytes,
+                    modified,
+                    is_old,
+                };
+                big.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+            }
+        }
+    }
+
+    // Строки только по непустым категориям, в фиксированном порядке.
+    let rows = KIND_ORDER
+        .iter()
+        .filter_map(|k| {
+            let (bytes, files) = agg.get(k)?;
+            Some(KindRow { kind: *k, bytes: *bytes, files: *files })
+        })
+        .collect();
+
+    Ok(KindBreakdown {
+        root: root.to_string_lossy().into_owned(),
+        rows,
+        total_bytes,
+        total_files,
+        big,
+        stale_bytes,
+        stale_files,
+        incomplete,
+        calculated_at: now,
+    })
+}
+
+/// Запись кэша разбивок (`space.json`; 0.2.7 добавит сюда карту места).
+///
+/// ПРАВИЛО 0.2.5: любое новое поле — с `#[serde(default)]`, иначе старый
+/// кэш перестанет читаться. `big` в кэш НЕ кладём: топ крупных файлов
+/// устаревает вместе с папкой, а стоит места больше агрегатов.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BreakdownEntry {
+    pub root: String,
+    pub stale_days: u64,
+    /// [(категория, байты, файлы)] — порядок сохраняется через Vec.
+    #[serde(default)]
+    pub rows: Vec<(KindCat, u64, usize)>,
+    pub total_bytes: u64,
+    pub total_files: usize,
+    pub stale_bytes: u64,
+    pub stale_files: usize,
+    #[serde(default)]
+    pub incomplete: bool,
+    /// Unix-время записи кэша.
+    pub cached_at: i64,
+}
+
+/// Каталог кэша: `~/Library/Caches/com.kladovka.desktop`.
+fn cache_dir() -> Option<PathBuf> {
+    dirs::home_dir().map(|h| h.join("Library/Caches/com.kladovka.desktop"))
+}
+
+/// Прочитать кэш разбивок из заданного каталога (ради тестов).
+pub fn read_breakdowns_from(dir: &Path) -> HashMap<String, BreakdownEntry> {
+    let Ok(text) = fs::read_to_string(dir.join("space.json")) else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Записать кэш разбивок АТОМАРНО в заданный каталог (ради тестов).
+/// Временный файл + rename: обрыв записи не оставляет полупустой JSON.
+pub fn write_breakdowns_in(
+    dir: &Path,
+    cache: &HashMap<String, BreakdownEntry>,
+) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = dir.join("space.json");
+    let tmp = path.with_extension("json.tmp");
+    let text = serde_json::to_string(cache).map_err(|e| e.to_string())?;
+    fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+/// Кэш-ключ: путь + порог старости.
+fn breakdown_key(root: &Path, stale_days: u64) -> String {
+    format!("{}|{}", root.to_string_lossy(), stale_days)
+}
+
+/// Разбивка с кэшем: читаем `space.json`, при промахе считаем и пишем
+/// обратно. Запись кэша best effort — ошибка кэша не делает расчёт ошибки.
+///
+/// `force` — пересчитать заново, игнорируя кэш (кнопка «Пересчитать»).
+pub fn kind_breakdown_cached(
+    root: &Path,
+    stale_days: u64,
+    force: bool,
+) -> Result<KindBreakdown, String> {
+    let dir = cache_dir().unwrap_or_else(|| PathBuf::from("/"));
+    kind_breakdown_cached_in(root, stale_days, force, &dir)
+}
+
+/// То же, но кэш в заданном каталоге — ради тестов в песочнице.
+pub fn kind_breakdown_cached_in(
+    root: &Path,
+    stale_days: u64,
+    force: bool,
+    cache: &Path,
+) -> Result<KindBreakdown, String> {
+    if !root.is_dir() {
+        return Err("это не папка".into());
+    }
+    let dir = cache;
+    let key = breakdown_key(root, stale_days);
+    let mut cache = read_breakdowns_from(&dir);
+    if !force {
+        if let Some(e) = cache.get(&key).filter(|e| e.root == root.to_string_lossy()) {
+            return Ok(KindBreakdown {
+                root: e.root.clone(),
+                rows: e
+                    .rows
+                    .iter()
+                    .map(|(k, b, f)| KindRow { kind: *k, bytes: *b, files: *f })
+                    .collect(),
+                total_bytes: e.total_bytes,
+                total_files: e.total_files,
+                big: Vec::new(),
+                stale_bytes: e.stale_bytes,
+                stale_files: e.stale_files,
+                incomplete: e.incomplete,
+                calculated_at: e.cached_at,
+            });
+        }
+    }
+    let bd = kind_breakdown(root, stale_days)?;
+    cache.insert(
+        key,
+        BreakdownEntry {
+            root: bd.root.clone(),
+            stale_days,
+            rows: bd
+                .rows
+                .iter()
+                .map(|r| (r.kind, r.bytes, r.files))
+                .collect(),
+            total_bytes: bd.total_bytes,
+            total_files: bd.total_files,
+            stale_bytes: bd.stale_bytes,
+            stale_files: bd.stale_files,
+            incomplete: bd.incomplete,
+            cached_at: bd.calculated_at,
+        },
+    );
+    let _ = write_breakdowns_in(&dir, &cache);
+    Ok(bd)
 }
 
 // ==================== размер папок ====================

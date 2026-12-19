@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use file_manager_lib::extras::{
-    apply_rename_plan, archive_kind, child_sizes, compare_dirs, create_archive, extract_archive,
-    folder_size, plan_rename, safe_extract_path, sniff_archive, DiffKind,
+    apply_rename_plan, archive_kind, child_sizes, compare_dirs, create_archive,
+    extract_archive, folder_size, kind_breakdown, kind_breakdown_cached_in, plan_rename,
+    safe_extract_path, sniff_archive, BreakdownEntry, DiffKind, KindCat,
 };
 
 fn sandbox(tag: &str) -> PathBuf {
@@ -355,4 +356,183 @@ fn симлинк_не_увеличивает_размер_папки() {
     assert_eq!(s.files, 1, "симлинк не файл");
     assert_eq!(s.bytes, 500);
     fs::remove_dir_all(&d).ok();
+}
+
+// ==================== 0.2.6: разбивка по типам ====================
+
+fn touch_old(path: &Path, days_ago: u64) {
+    let t = SystemTime::now()
+        - std::time::Duration::from_secs(days_ago * 86_400 + 60);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
+}
+
+fn kind_of(rows: &[file_manager_lib::extras::KindRow], k: KindCat) -> (u64, usize) {
+    rows.iter()
+        .find(|r| r.kind == k)
+        .map(|r| (r.bytes, r.files))
+        .unwrap_or((0, 0))
+}
+
+#[test]
+fn breakdown_splits_by_category() {
+    let d = sandbox("bd-split");
+    fs::write(d.join("doc.pdf"), vec![1; 100]).unwrap();
+    fs::write(d.join("doc.md"), vec![2; 50]).unwrap();
+    fs::write(d.join("photo.jpg"), vec![3; 200]).unwrap();
+    fs::write(d.join("code.rs"), vec![4; 30]).unwrap();
+    fs::write(d.join("pack.zip"), vec![5; 40]).unwrap();
+    fs::write(d.join("mystery"), vec![6; 10]).unwrap();
+    fs::create_dir_all(d.join("sub")).unwrap();
+    fs::write(d.join("sub/nested.txt"), vec![7; 25]).unwrap();
+
+    let bd = kind_breakdown(&d, 90).unwrap();
+    assert_eq!(bd.total_files, 7);
+    assert_eq!(bd.total_bytes, 100 + 50 + 200 + 30 + 40 + 10 + 25);
+    assert_eq!(kind_of(&bd.rows, KindCat::Doc), (175, 3));
+    assert_eq!(kind_of(&bd.rows, KindCat::Media), (200, 1));
+    assert_eq!(kind_of(&bd.rows, KindCat::Code), (30, 1));
+    assert_eq!(kind_of(&bd.rows, KindCat::Archive), (40, 1));
+    assert_eq!(kind_of(&bd.rows, KindCat::Other), (10, 1));
+    // Непустых категорий ровно 5, «Прочее» есть.
+    assert_eq!(bd.rows.len(), 5);
+    assert!(!bd.incomplete);
+    assert_eq!(bd.root, d.to_string_lossy().to_string());
+}
+
+#[test]
+fn breakdown_top5_is_sorted_and_bounded() {
+    let d = sandbox("bd-top");
+    for i in 0..12 {
+        fs::write(d.join(format!("f{i:02}.bin")), vec![0; (i + 1) * 10]).unwrap();
+    }
+    let bd = kind_breakdown(&d, 90).unwrap();
+    assert_eq!(bd.big.len(), 5);
+    assert_eq!(bd.big[0].bytes, 120);
+    assert_eq!(bd.big[4].bytes, 80);
+    let mut sizes: Vec<u64> = bd.big.iter().map(|b| b.bytes).collect();
+    sizes.sort_by(|a, b| b.cmp(a));
+    let got: Vec<u64> = bd.big.iter().map(|b| b.bytes).collect();
+    assert_eq!(got, sizes, "топ должен быть отсортирован по убыванию");
+    assert!(bd.big.iter().all(|b| b.path.ends_with(".bin")));
+}
+
+#[test]
+fn breakdown_stale_counts_old_files() {
+    let d = sandbox("bd-stale");
+    fs::write(d.join("new.txt"), b"fresh").unwrap();
+    let old_file = d.join("old.txt");
+    fs::write(&old_file, vec![9; 1000]).unwrap();
+    touch_old(&old_file, 120);
+    let other = d.join("old2.bin");
+    fs::write(&other, vec![8; 500]).unwrap();
+    touch_old(&other, 200);
+
+    let bd = kind_breakdown(&d, 90).unwrap();
+    assert_eq!(bd.stale_files, 2);
+    assert_eq!(bd.stale_bytes, 1500);
+    assert!(bd.big.iter().all(|b| !b.is_old || b.modified > 0));
+    let old_top: Vec<_> = bd.big.iter().filter(|b| b.is_old).collect();
+    assert_eq!(old_top.len(), 2, "оба старых файла в топ-5 (всего 3 файла)");
+}
+
+#[test]
+fn breakdown_does_not_follow_symlink_cycles() {
+    let d = sandbox("bd-cycle");
+    let a = d.join("a");
+    let b = d.join("b");
+    fs::create_dir_all(&a).unwrap();
+    fs::create_dir_all(&b).unwrap();
+    fs::write(a.join("x.txt"), b"1").unwrap();
+    std::os::unix::fs::symlink(&b, a.join("loop")).unwrap();
+    std::os::unix::fs::symlink(&a, b.join("loop")).unwrap();
+    // Главное — не зациклиться и не задвоить x.txt.
+    let bd = kind_breakdown(&d, 90).unwrap();
+    assert_eq!(bd.total_files, 1);
+    // Симлинки не считаем файлами.
+    assert!(bd.rows.iter().all(|r| r.kind != KindCat::Other || r.files == 1));
+}
+
+#[test]
+fn breakdown_unreadable_dir_marks_incomplete() {
+    let d = sandbox("bd-deny");
+    let locked = d.join("locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("secret.txt"), b"x").unwrap();
+    fs::write(d.join("top.txt"), b"y").unwrap();
+    // chmod 000: read_dir вернёт EPERM -> incomplete = true.
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0)).unwrap();
+    let bd = kind_breakdown(&d, 90).unwrap();
+    assert!(bd.incomplete, "непрочитанный каталог должен давать incomplete");
+    assert_eq!(bd.total_files, 1, "top.txt учтён");
+    let _ = fs::set_permissions(&locked, fs::Permissions::from_mode(0o755));
+}
+
+#[test]
+fn breakdown_cache_roundtrip_and_force() {
+    let d = sandbox("bd-cache");
+    // Кэш кладём ВНЕ обхода (как и настоящий ~/Library/Caches): иначе
+    // space.json сам попадает в подсчёт и числа плывут.
+    let cache = d.join("..").join(format!("{}-cache", d.file_name().unwrap().to_string_lossy()));
+    fs::write(d.join("a.txt"), vec![1; 10]).unwrap();
+
+    let first = kind_breakdown_cached_in(&d, 90, false, &cache).unwrap();
+    assert!(cache.join("space.json").is_file());
+    assert!(!cache.join("space.json.tmp").exists());
+
+    // Второй вызов берёт из кэша: big пуст (в кэш не кладём).
+    let second = kind_breakdown_cached_in(&d, 90, false, &cache).unwrap();
+    assert_eq!(second.total_bytes, first.total_bytes);
+    assert_eq!(second.total_files, first.total_files);
+    assert_eq!(second.stale_bytes, first.stale_bytes);
+    assert!(second.big.is_empty(), "кэш не хранит топ файлов");
+    assert_eq!(second.rows, first.rows);
+
+    // Изменили папку: без force кэш врёт (так и задумано), с force — честно.
+    fs::write(d.join("b.txt"), vec![2; 20]).unwrap();
+    let stale = kind_breakdown_cached_in(&d, 90, false, &cache).unwrap();
+    assert_eq!(stale.total_files, 1);
+    let fresh = kind_breakdown_cached_in(&d, 90, true, &cache).unwrap();
+    assert_eq!(fresh.total_files, 2);
+    assert_eq!(fresh.total_bytes, 30);
+    let _ = fs::remove_dir_all(&cache);
+}
+
+#[test]
+fn breakdown_cache_broken_json_is_ignored() {
+    let d = sandbox("bd-cache-broken");
+    let cache = d.join("..").join(format!("{}-cache", d.file_name().unwrap().to_string_lossy()));
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(cache.join("space.json"), b"{not json").unwrap();
+    fs::write(d.join("a.txt"), b"x").unwrap();
+    // Битый кэш — пустой, расчёт идёт заново, без паники.
+    let bd = kind_breakdown_cached_in(&d, 90, false, &cache).unwrap();
+    assert_eq!(bd.total_files, 1);
+    let _ = fs::remove_dir_all(&cache);
+}
+
+#[test]
+fn breakdown_rejects_file_not_dir() {
+    let d = sandbox("bd-file");
+    let f = d.join("plain.txt");
+    fs::write(&f, b"x").unwrap();
+    let cache = d.join("..").join(format!("{}-cache", d.file_name().unwrap().to_string_lossy()));
+    let err = kind_breakdown_cached_in(&f, 90, false, &cache).unwrap_err();
+    assert!(err.contains("не папка"), "ошибка: {err}");
+    let _ = fs::remove_dir_all(&cache);
+}
+
+#[test]
+fn breakdown_entry_serializes_with_defaults() {
+    // Правило 0.2.5: старая запись кэша без новых полей должна читаться.
+    let old_json = r#"{"root":"/x","stale_days":90,"total_bytes":5,"total_files":1,
+        "stale_bytes":0,"stale_files":0,"cached_at":1}"#;
+    let e: BreakdownEntry = serde_json::from_str(old_json).unwrap();
+    assert!(e.rows.is_empty());
+    assert!(!e.incomplete);
 }

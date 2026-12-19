@@ -16,7 +16,8 @@ import { rangePaths } from "../src/selection.ts";
 import { dict } from "../src/i18n.ts";
 import { shouldShowOnboarding, dismissOnboarding, ONBOARDING_KEY } from "../src/onboarding.ts";
 import { isNewer } from "../src/hooks/useUpdateCheck.ts";
-import type { ActionName, AppEntry, Entry } from "../src/types.ts";
+import { sharePercent, sortRowsBySize, kindLabelKey, kindIcon, hasContent } from "../src/kindcats.ts";
+import type { ActionName, AppEntry, Entry, KindBreakdown, KindRow } from "../src/types.ts";
 
 type Combo = {
   key: string;
@@ -175,7 +176,7 @@ test("iconFor различает типы", () => {
 test("все новые ключи предпросмотра есть в обоих языках", () => {
   const keys = [
     "preview", "previewEmpty", "previewFolderHint", "kindImage", "kindPdf", "kindText",
-    "kindBinary", "kindDirectory", "kindSymlink", "kindOther", "pages", "pagesUnknown",
+    "kindBinary", "kindDirectory", "kindSymlink", "explKindOther", "pages", "pagesUnknown",
     "tooLarge", "loadAnyway", "shown", "of", "noPreviewBinary", "infoKind", "infoSize",
     "infoDimensions", "infoModified", "infoCreated", "infoLocation", "px",
     "notApplicable", "togglePreview", "actionTogglePreview",
@@ -491,4 +492,59 @@ test("в словарях есть строки плашки обновлени�
   }
   assert.ok(dict.ru.updateAvailable.includes("{v}"), "шаблон версии на месте");
   assert.ok(dict.en.updateAvailable.includes("{v}"));
+});
+
+// ---------- 0.2.6: разбивка по типам ----------
+
+const row = (kind: KindRow["kind"], bytes: number, files = 1): KindRow => ({ kind, bytes, files });
+
+test("sharePercent считает долю и не делит на ноль", () => {
+  assert.equal(sharePercent(row("doc", 50), 200), 25);
+  assert.equal(sharePercent(row("media", 0), 200), 0);
+  assert.equal(sharePercent(row("doc", 10), 0), 0, "пустая разбивка — 0%, не NaN");
+  assert.equal(sharePercent(row("doc", 200), 200), 100);
+});
+
+test("sortRowsBySize сортирует по убыванию и не мутирует вход", () => {
+  const input = [row("doc", 10), row("media", 300), row("code", 50)];
+  const out = sortRowsBySize(input);
+  assert.deepEqual(out.map((r) => r.bytes), [300, 50, 10]);
+  assert.deepEqual(input.map((r) => r.bytes), [10, 300, 50], "вход не мутирован");
+});
+
+test("каждая категория имеет ключ словаря и иконку", () => {
+  const kinds: KindRow["kind"][] = ["doc", "media", "code", "archive", "app", "other"];
+  for (const k of kinds) {
+    const key = kindLabelKey(k);
+    assert.ok(key in dict.ru, `ru: нет ключа ${key}`);
+    assert.ok(key in dict.en, `en: нет ключа ${key}`);
+    const ico = kindIcon(k);
+    assert.ok(typeof ico === "string" && ico.length > 0);
+  }
+});
+
+test("ключи explain-строк есть в обоих словарях", () => {
+  const keys = [
+    "explainTitle", "explainRecalc", "explainCalculating", "explainEmpty",
+    "explKindDoc", "explKindMedia", "explKindCode", "explKindArchive",
+    "explKindApp", "explKindOther", "explainFiles", "explainTotal",
+    "explainBigTitle", "explainStale", "explainStaleSummary", "explainStaleNone",
+    "explainIncomplete", "explainCached", "explainNoBig",
+  ];
+  for (const k of keys) {
+    assert.ok(k in dict.ru, `ru: нет ${k}`);
+    assert.ok(k in dict.en, `en: нет ${k}`);
+  }
+});
+
+test("hasContent отличает пустую папку от непустой", () => {
+  const empty: KindBreakdown = {
+    root: "/x", rows: [], total_bytes: 0, total_files: 0, big: [],
+    stale_bytes: 0, stale_files: 0, incomplete: false, calculated_at: 0,
+  };
+  const full: KindBreakdown = {
+    ...empty, rows: [row("doc", 10)], total_bytes: 10, total_files: 1,
+  };
+  assert.equal(hasContent(empty), false);
+  assert.equal(hasContent(full), true);
 });

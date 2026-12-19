@@ -29,6 +29,7 @@ import { CreateDialog } from "./components/CreateDialog";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { UninstallDialog } from "./components/UninstallDialog";
 import { AppFootprintModal } from "./components/AppFootprintModal";
+import { FolderExplainModal } from "./components/FolderExplainModal";
 import type { AppEntry, AppFootprint, LeftoverEntry, RemovalOutcome } from "./types";
 import { OperationsPanel } from "./components/OperationsPanel";
 import { ContextMenu, type MenuTarget } from "./components/ContextMenu";
@@ -76,6 +77,8 @@ export default function App() {
   const [leftovers, setLeftovers] = useState<LeftoverEntry[] | null>(null);
   // Карточка «След программы» (0.2.5): программа, для которой открыт просмотр.
   const [footprintApp, setFootprintApp] = useState<AppEntry | null>(null);
+  // «Объяснить, что здесь лежит» (0.2.6): папка, для которой открыт разбор.
+  const [explainPath, setExplainPath] = useState<string | null>(null);
 
   // Пересчёт следа из карточки: обновляем размеры в списке программ,
   // чтобы сайдбар сразу показал честные числа без перезапуска.
@@ -820,6 +823,11 @@ export default function App() {
               if (other) api.go(other.id, targetPath);
             }}
             onNewWindow={() => void doNewWindow(targetPath ?? currentPath)}
+            onExplain={
+              menu?.target.kind === "entry" && menu.target.isDir
+                ? () => setExplainPath(menu.target.kind === "entry" ? menu.target.path : null)
+                : undefined
+            }
             onToggleHidden={() => updatePrefs({ showHidden: !prefs.showHidden })}
             archivesBusy={extras.busy}
             canExtract={!!menuSingle && /\.zip$/i.test(menuSingle)}
@@ -974,6 +982,18 @@ export default function App() {
             onConfirm={() => void confirmUninstall()}
             onCancel={() => setUninstall(null)}
             onTrashLeftovers={(paths) => void trashLeftovers(paths)}
+          />
+        )}
+
+        {explainPath && !uninstall && !footprintApp && (
+          <FolderExplainModal
+            t={t}
+            path={explainPath}
+            onClose={() => setExplainPath(null)}
+            onGoTo={(p) => {
+              setExplainPath(null);
+              api.go(activeId, p);
+            }}
           />
         )}
 

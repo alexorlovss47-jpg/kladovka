@@ -294,3 +294,25 @@ export type FolderSize = { bytes: number; files: number; dirs: number };
 
 /** Результат архивации. */
 export type ArchiveResult = { path: string; files: number; bytes: number };
+
+/** Категория файлов для разбивки (зеркалит KindCat из extras.rs). */
+export type KindCat = "doc" | "media" | "code" | "archive" | "app" | "other";
+
+/** Строка разбивки папки по типам (зеркалит KindRow). */
+export type KindRow = { kind: KindCat; bytes: number; files: number };
+
+/** Топ самый крупный файл (зеркалит BigFile). */
+export type BigFile = { path: string; bytes: number; modified: number; is_old: boolean };
+
+/** Разбивка папки «что здесь лежит» (зеркалит KindBreakdown). */
+export type KindBreakdown = {
+  root: string;
+  rows: KindRow[];
+  total_bytes: number;
+  total_files: number;
+  big: BigFile[];
+  stale_bytes: number;
+  stale_files: number;
+  incomplete: boolean;
+  calculated_at: number;
+};

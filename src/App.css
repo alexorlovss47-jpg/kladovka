@@ -275,6 +275,126 @@ body,
   color: var(--text-dim);
 }
 
+/* «Объяснить, что здесь лежит» (0.2.6). */
+.explain-modal {
+  width: 560px;
+}
+
+.explain-path {
+  font-weight: 400;
+  color: var(--text-dim);
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.explain-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0;
+}
+
+.explain-row {
+  display: grid;
+  grid-template-columns: 20px 130px 1fr 44px auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.explain-ico {
+  display: flex;
+  align-items: center;
+  color: var(--text-dim);
+}
+
+.explain-name {
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.explain-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg-3, var(--bg));
+  overflow: hidden;
+}
+
+.explain-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+}
+
+.explain-num {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.explain-total {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--text-dim);
+}
+
+.explain-big {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.explain-big-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  padding: 3px 6px;
+  border-radius: 6px;
+}
+
+.explain-big-row:hover {
+  background: var(--bg-3, var(--bg));
+}
+
+.explain-big-name {
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.explain-stale {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.explain-footer {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.explain-footer .modal-actions {
+  margin-top: 0;
+}
+
 /* Размер программы в строке сайдбара (0.2.5). */
 .app-size {
   margin-left: auto;

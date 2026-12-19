@@ -1585,6 +1585,24 @@ async fn folder_size(path: String) -> Result<extras::FolderSize, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// 0.2.6: «Объяснить, что здесь лежит» — разбивка папки по типам файлов.
+///
+/// `force` — пересчитать, игнорируя кэш `space.json`.
+#[tauri::command]
+async fn folder_breakdown(
+    path: String,
+    stale_days: Option<u64>,
+    force: Option<bool>,
+) -> Result<extras::KindBreakdown, String> {
+    let p = expand(&path);
+    let days = stale_days.unwrap_or(extras::STALE_DAYS_DEFAULT);
+    tokio::task::spawn_blocking(move || {
+        extras::kind_breakdown_cached(&p, days, force.unwrap_or(false))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 // ---------- поиск и фильтрация (Этап 5) ----------
 
 #[tauri::command]
@@ -1930,7 +1948,8 @@ pub fn run() {
             plan_rename,
             apply_rename,
             compare_dirs,
-            folder_size
+            folder_size,
+            folder_breakdown
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

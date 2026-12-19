@@ -37,6 +37,7 @@ type Props = {
   onExtract?: () => void;
   canExtract?: boolean;
   archivesBusy?: boolean;
+  onExplain?: () => void;
 };
 
 export function ContextMenu(props: Props) {
@@ -142,6 +143,9 @@ export function ContextMenu(props: Props) {
             onClick={props.onToggleFavorite}
             ico="star"
           />
+          {target.isDir && props.onExplain && (
+            <Item label={t.explainTitle} onClick={props.onExplain} ico="layers" />
+          )}
           {target.isDir && props.dualPane && (
             <Item label={t.openInOtherPane} onClick={props.onOpenInOtherPane} ico="move-pane" />
           )}
