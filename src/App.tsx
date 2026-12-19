@@ -30,6 +30,7 @@ import { ConflictDialog } from "./components/ConflictDialog";
 import { UninstallDialog } from "./components/UninstallDialog";
 import { AppFootprintModal } from "./components/AppFootprintModal";
 import { FolderExplainModal } from "./components/FolderExplainModal";
+import { SpaceMapModal } from "./components/SpaceMapModal";
 import type { AppEntry, AppFootprint, LeftoverEntry, RemovalOutcome } from "./types";
 import { OperationsPanel } from "./components/OperationsPanel";
 import { ContextMenu, type MenuTarget } from "./components/ContextMenu";
@@ -79,6 +80,8 @@ export default function App() {
   const [footprintApp, setFootprintApp] = useState<AppEntry | null>(null);
   // «Объяснить, что здесь лежит» (0.2.6): папка, для которой открыт разбор.
   const [explainPath, setExplainPath] = useState<string | null>(null);
+  // «Карта места» (0.2.7): папка, для которой открыт разбор.
+  const [spacePath, setSpacePath] = useState<string | null>(null);
 
   // Пересчёт следа из карточки: обновляем размеры в списке программ,
   // чтобы сайдбар сразу показал честные числа без перезапуска.
@@ -828,6 +831,11 @@ export default function App() {
                 ? () => setExplainPath(menu.target.kind === "entry" ? menu.target.path : null)
                 : undefined
             }
+            onSpaceMap={
+              menu?.target.kind === "entry" && menu.target.isDir
+                ? () => setSpacePath(menu.target.kind === "entry" ? menu.target.path : null)
+                : undefined
+            }
             onToggleHidden={() => updatePrefs({ showHidden: !prefs.showHidden })}
             archivesBusy={extras.busy}
             canExtract={!!menuSingle && /\.zip$/i.test(menuSingle)}
@@ -982,6 +990,18 @@ export default function App() {
             onConfirm={() => void confirmUninstall()}
             onCancel={() => setUninstall(null)}
             onTrashLeftovers={(paths) => void trashLeftovers(paths)}
+          />
+        )}
+
+        {spacePath && !uninstall && !footprintApp && !explainPath && (
+          <SpaceMapModal
+            t={t}
+            path={spacePath}
+            onClose={() => setSpacePath(null)}
+            onGoTo={(p) => {
+              setSpacePath(null);
+              api.go(activeId, p);
+            }}
           />
         )}
 

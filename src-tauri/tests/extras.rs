@@ -11,7 +11,8 @@ use std::time::SystemTime;
 use file_manager_lib::extras::{
     apply_rename_plan, archive_kind, child_sizes, compare_dirs, create_archive,
     extract_archive, folder_size, kind_breakdown, kind_breakdown_cached_in, plan_rename,
-    safe_extract_path, sniff_archive, BreakdownEntry, DiffKind, KindCat,
+    safe_extract_path, sniff_archive, space_report, space_report_cached, BreakdownEntry, DiffKind,
+    KindCat, SPACE_MAX_NODES,
 };
 
 fn sandbox(tag: &str) -> PathBuf {
@@ -535,4 +536,172 @@ fn breakdown_entry_serializes_with_defaults() {
     let e: BreakdownEntry = serde_json::from_str(old_json).unwrap();
     assert!(e.rows.is_empty());
     assert!(!e.incomplete);
+}
+
+// ==================== 0.2.7: карта места ====================
+
+fn count_nodes(n: &file_manager_lib::extras::SpaceNode) -> usize {
+    1 + n.children.iter().map(count_nodes).sum::<usize>()
+}
+
+fn find_node<'a>(n: &'a file_manager_lib::extras::SpaceNode, name: &str) -> Option<&'a file_manager_lib::extras::SpaceNode> {
+    if n.name == name {
+        return Some(n);
+    }
+    n.children.iter().find_map(|c| find_node(c, name))
+}
+
+#[test]
+fn space_report_sums_are_consistent() {
+    let d = sandbox("sp-sums");
+    fs::write(d.join("a.txt"), vec![1; 100]).unwrap();
+    fs::create_dir_all(d.join("sub")).unwrap();
+    fs::write(d.join("sub/b.txt"), vec![2; 200]).unwrap();
+    fs::write(d.join("sub/c.dat"), vec![3; 50]).unwrap();
+
+    let rep = space_report(&d, 2, None).unwrap();
+    // Корень = сумма всего.
+    assert_eq!(rep.total_bytes, 350);
+    assert_eq!(rep.total_files, 3);
+    // Размер sub = 250, его дети видны.
+    let sub = find_node(&rep.tree, "sub").expect("sub в дереве");
+    assert_eq!(sub.bytes, 250);
+    assert_eq!(sub.files, 2);
+    assert_eq!(sub.children.len(), 2);
+    // Сумма детей == размер родителя (для листов).
+    let kids_sum: u64 = sub.children.iter().map(|c| c.bytes).sum();
+    assert_eq!(kids_sum, sub.bytes);
+    // Сортировка по убыванию байт.
+    assert!(sub.children[0].bytes >= sub.children[1].bytes);
+}
+
+#[test]
+fn space_report_depth_limits_tree() {
+    let d = sandbox("sp-depth");
+    // Файл на глубине 3 (a/b/c) — видим при depth=3 (максимум).
+    fs::create_dir_all(d.join("a/b/c")).unwrap();
+    fs::write(d.join("a/b/c/deep.txt"), vec![9; 10]).unwrap();
+
+    // depth=1: обход только корня. a виден как лист, но его содержимое
+    // (a/b/c/d/deep.txt) НЕ читается — в размер корня не входит. Это честно:
+    // глубина ограничивает и обход, и дерево.
+    let rep = space_report(&d, 1, None).unwrap();
+    let a = find_node(&rep.tree, "a").unwrap();
+    assert!(a.children.is_empty(), "глубже depth дерево не строится");
+    assert_eq!(rep.total_bytes, 0, "содержимое глубже depth не посчитано");
+    // depth=2: обход до a/b. deep.txt (глубина 4) всё ещё не виден.
+    let rep2 = space_report(&d, 2, None).unwrap();
+    let a2 = find_node(&rep2.tree, "a").unwrap();
+    assert!(find_node(a2, "b").is_some(), "b — ребёнок a на глубине 2");
+    assert_eq!(rep2.total_bytes, 0);
+    // depth=3 (макс): полный обход — deep.txt (глубина 3) виден.
+    let rep3 = space_report(&d, 3, None).unwrap();
+    assert_eq!(rep3.total_bytes, 10, "на максимальной глубине всё посчитано");
+    assert_eq!(rep3.total_files, 1);
+}
+
+#[test]
+fn space_report_node_limit_truncates() {
+    let d = sandbox("sp-limit");
+    // Больше лимита узлов — дерево должно обрезаться с truncated=true.
+    for i in 0..(SPACE_MAX_NODES + 50) {
+        fs::write(d.join(format!("f{i:06}.txt")), vec![0; 1]).unwrap();
+    }
+    let rep = space_report(&d, 1, None).unwrap();
+    assert!(rep.truncated, "превышен лимит узлов → truncated");
+    assert!(count_nodes(&rep.tree) <= SPACE_MAX_NODES + 1, "узлов не больше лимита");
+}
+
+#[test]
+fn space_report_ignores_symlink_cycles() {
+    let d = sandbox("sp-cycle");
+    let a = d.join("a");
+    let b = d.join("b");
+    fs::create_dir_all(&a).unwrap();
+    fs::create_dir_all(&b).unwrap();
+    fs::write(a.join("x.txt"), b"1").unwrap();
+    std::os::unix::fs::symlink(&b, a.join("loop")).unwrap();
+    std::os::unix::fs::symlink(&a, b.join("loop")).unwrap();
+
+    // Не зацикливаемся, x.txt учтён один раз.
+    let rep = space_report(&d, 3, None).unwrap();
+    assert_eq!(rep.total_files, 1);
+    assert_eq!(rep.total_bytes, 1);
+}
+
+#[test]
+fn space_report_cancel_stops_walk() {
+    let d = sandbox("sp-cancel");
+    // Хук срабатывает каждые SPACE_PROGRESS_EVERY (200) узлов — нужно больше.
+    for i in 0..600 {
+        fs::write(d.join(format!("f{i:04}.txt")), vec![0; 10]).unwrap();
+    }
+    // Отменяем на первом же срабатывании хука (200-й узел).
+    let mut seen = 0usize;
+    let mut hook = |done: usize, _cur: &str| -> Result<(), String> {
+        seen = done;
+        if done >= 200 {
+            return Err("отменено".into());
+        }
+        Ok(())
+    };
+    let err = space_report(&d, 1, Some(&mut hook)).unwrap_err();
+    assert_eq!(err, "отменено");
+    assert!(seen >= 200, "хук вызывался до отмены");
+    assert!(seen < 600, "обход остановился досрочно");
+}
+
+#[test]
+fn space_report_cache_ttl_and_force() {
+    let d = sandbox("sp-cache");
+    let cache = d.join("..").join(format!("{}-cache", d.file_name().unwrap().to_string_lossy()));
+    fs::write(d.join("a.txt"), vec![1; 10]).unwrap();
+
+    let first = space_report_cached(&d, 1, false, &cache).unwrap();
+    assert_eq!(first.total_bytes, 10);
+    assert!(cache.join("space-report.json").is_file());
+
+    // Из кэша: дерево пустое (в кэш кладём только агрегаты), числа те же.
+    let second = space_report_cached(&d, 1, false, &cache).unwrap();
+    assert_eq!(second.total_bytes, first.total_bytes);
+    assert_eq!(second.total_files, first.total_files);
+    assert!(second.tree.children.is_empty(), "кэш-ветка не хранит дерево");
+
+    // force — живой пересчёт с деревом.
+    fs::write(d.join("b.txt"), vec![2; 20]).unwrap();
+    let forced = space_report_cached(&d, 1, true, &cache).unwrap();
+    assert_eq!(forced.total_bytes, 30);
+    assert!(!forced.tree.children.is_empty(), "force даёт живое дерево");
+    let _ = fs::remove_dir_all(&cache);
+}
+
+#[test]
+fn space_report_broken_cache_is_ignored() {
+    let d = sandbox("sp-cache-broken");
+    let cache = d.join("..").join(format!("{}-cache", d.file_name().unwrap().to_string_lossy()));
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(cache.join("space-report.json"), b"{not json").unwrap();
+    fs::write(d.join("a.txt"), b"x").unwrap();
+    let rep = space_report_cached(&d, 1, false, &cache).unwrap();
+    assert_eq!(rep.total_files, 1);
+    let _ = fs::remove_dir_all(&cache);
+}
+
+#[test]
+fn space_report_rejects_file() {
+    let d = sandbox("sp-file");
+    let f = d.join("plain.txt");
+    fs::write(&f, b"x").unwrap();
+    let err = space_report(&f, 1, None).unwrap_err();
+    assert!(err.contains("не папка"), "ошибка: {err}");
+}
+
+#[test]
+fn space_report_disk_totals_present() {
+    let d = sandbox("sp-disk");
+    fs::write(d.join("a.txt"), vec![1; 10]).unwrap();
+    let rep = space_report(&d, 1, None).unwrap();
+    // На реальной ФС statvfs должен дать ненулевой объём.
+    assert!(rep.disk_total > 0, "disk_total должен быть > 0");
+    assert!(rep.disk_free <= rep.disk_total);
 }

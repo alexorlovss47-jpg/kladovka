@@ -2,8 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::fs::File;
 use std::io::Write;
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Runtime, State, WebviewUrl, WebviewWindowBuilder};
 
 pub mod apps;
@@ -479,6 +481,18 @@ fn recreate_symlink(src: &Path, dst: &Path) -> Result<(), String> {
     std::os::unix::fs::symlink(&target, dst)
         .map_err(|e| format!("{}: {}", dst.display(), e))
 }
+
+/// Реестр флагов отмены долгих фоновых расчётов (карта места 0.2.7).
+/// Ключ — op_id из `NEXT_OP_ID`; флаг проверяется в хуке прогресса.
+/// `Mutex::new` не const в stable — инициализируем через OnceLock.
+static CANCELS: OnceLock<Mutex<HashMap<u64, Arc<AtomicBool>>>> = OnceLock::new();
+
+fn cancels() -> &'static Mutex<HashMap<u64, Arc<AtomicBool>>> {
+    CANCELS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Счётчик id операций (прогресс-события и отмена).
+static NEXT_OP_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Контекст одной операции: прогресс, отмена, список созданного для отката.
 pub struct CopyCtx<'a, R: Runtime = tauri::Wry> {
@@ -1603,6 +1617,101 @@ async fn folder_breakdown(
     .map_err(|e| e.to_string())?
 }
 
+/// 0.2.7: карта места — рекурсивный обход с лимитом глубины и узлов.
+///
+/// Прогресс — событие `op-progress` (kind="space"), отмена — `Arc<AtomicBool>`
+/// в реестре `CANCELS` (как у операций с файлами). Кэш `space-report.json`
+/// с TTL ~10 минут; `force` — пересчёт мимо кэша.
+#[tauri::command]
+async fn space_report(
+    app: AppHandle,
+    path: String,
+    depth: Option<usize>,
+    force: Option<bool>,
+) -> Result<extras::SpaceReport, String> {
+    let p = expand(&path);
+    let d = depth.unwrap_or(extras::SPACE_MAX_DEPTH);
+    let force = force.unwrap_or(false);
+
+    // Кэш-ветка: мгновенная, без прогресса и отмены.
+    if !force {
+        if let Some(dir) = apps::cache_dir() {
+            if let Ok(rep) = extras::space_report_cached(&p, d, false, &dir) {
+                return Ok(rep);
+            }
+        }
+    }
+
+    // Живой обход: op_id из того же счётчика, что и у файловых операций,
+    // флаг отмены в общем реестре — команда space_cancel его выставляет.
+    let op_id = NEXT_OP_ID.fetch_add(1, Ordering::Relaxed);
+    let cancel = Arc::new(AtomicBool::new(false));
+    cancels().lock().unwrap().insert(op_id, cancel.clone());
+
+    let app2 = app.clone();
+    let cancel2 = cancel.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let mut counter = 0usize;
+        let mut last_emit = std::time::Instant::now();
+        let mut hook = |done: usize, current: &str| -> Result<(), String> {
+            if cancel2.load(Ordering::Relaxed) {
+                return Err("отменено".into());
+            }
+            counter = done;
+            // Эмитим не чаще раза в 150 мс (как у копирования).
+            if last_emit.elapsed().as_millis() >= 150 {
+                last_emit = std::time::Instant::now();
+                let _ = app2.emit(
+                    "op-progress",
+                    OpProgress {
+                        op_id,
+                        kind: "space".into(),
+                        done: done as u64,
+                        total: 0,
+                        current: current.to_string(),
+                        finished: false,
+                        error: None,
+                    },
+                );
+            }
+            Ok(())
+        };
+        let rep = extras::space_report(&p, d, Some(&mut hook))?;
+        Ok(rep)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    cancels().lock().unwrap().remove(&op_id);
+
+    // Финальное событие — ПОСЛЕ записи в кэш и снятия флага.
+    let err = result.as_ref().err().cloned();
+    let _ = app.emit(
+        "op-progress",
+        OpProgress {
+            op_id,
+            kind: "space".into(),
+            done: 0,
+            total: 0,
+            current: String::new(),
+            finished: true,
+            error: err,
+        },
+    );
+    result
+}
+
+/// Отмена расчёта карты места: выставляет флаг, обход остановится на
+/// ближайшей проверке.
+#[tauri::command]
+async fn space_cancel(op_id: u64) -> Result<(), String> {
+    let guard = cancels().lock().unwrap();
+    if let Some(flag) = guard.get(&op_id) {
+        flag.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
 // ---------- поиск и фильтрация (Этап 5) ----------
 
 #[tauri::command]
@@ -1949,7 +2058,9 @@ pub fn run() {
             apply_rename,
             compare_dirs,
             folder_size,
-            folder_breakdown
+            folder_breakdown,
+            space_report,
+            space_cancel
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

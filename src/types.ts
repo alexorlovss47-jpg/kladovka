@@ -304,6 +304,32 @@ export type KindRow = { kind: KindCat; bytes: number; files: number };
 /** Топ самый крупный файл (зеркалит BigFile). */
 export type BigFile = { path: string; bytes: number; modified: number; is_old: boolean };
 
+/** Узел карты места (зеркалит SpaceNode). */
+export type SpaceNode = {
+  path: string;
+  name: string;
+  is_dir: boolean;
+  bytes: number;
+  files: number;
+  dirs: number;
+  children: SpaceNode[];
+  truncated: boolean;
+};
+
+/** Отчёт «карта места» (зеркалит SpaceReport). */
+export type SpaceReport = {
+  root: string;
+  tree: SpaceNode;
+  total_bytes: number;
+  total_files: number;
+  total_dirs: number;
+  disk_total: number;
+  disk_free: number;
+  truncated: boolean;
+  incomplete: boolean;
+  calculated_at: number;
+};
+
 /** Разбивка папки «что здесь лежит» (зеркалит KindBreakdown). */
 export type KindBreakdown = {
   root: string;

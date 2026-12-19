@@ -912,6 +912,380 @@ pub fn kind_breakdown_cached_in(
     Ok(bd)
 }
 
+// ==================== 0.2.7: карта места (backend) ====================
+
+/// Узел карты места: папка до `depth` или файл на дне разреза.
+///
+/// Дерево плоское по смыслу: `children` содержит только прямых детей узла,
+/// а глубже `depth` папки схлопнуты в «прочие» (см. `collapsed`).
+#[derive(Debug, Clone, Serialize)]
+pub struct SpaceNode {
+    pub path: String,
+    pub name: String,
+    pub is_dir: bool,
+    pub bytes: u64,
+    pub files: usize,
+    pub dirs: usize,
+    /// Прямые дети (для файлов — пусто). Сортировка: по убыванию байт.
+    #[serde(default)]
+    pub children: Vec<SpaceNode>,
+    /// Узел обрезан по лимиту узлов или глубине: числа неполные.
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+/// Отчёт «карта места» для одного корня.
+#[derive(Debug, Clone, Serialize)]
+pub struct SpaceReport {
+    pub root: String,
+    /// Дерево: корень + `depth` уровней детей.
+    pub tree: SpaceNode,
+    pub total_bytes: u64,
+    pub total_files: usize,
+    pub total_dirs: usize,
+    /// Объём ВСЕГО диска (statvfs по mount-точке корня): доля «что жрёт».
+    pub disk_total: u64,
+    pub disk_free: u64,
+    /// Дерево обрезано по лимитам узлов/глубины.
+    pub truncated: bool,
+    /// Часть каталогов прочитать не удалось (права macOS).
+    pub incomplete: bool,
+    /// Unix-время расчёта.
+    pub calculated_at: i64,
+}
+
+/// Лимиты обхода карты места (роадмап: ~3000 узлов, глубина 2–3).
+pub const SPACE_MAX_NODES: usize = 3000;
+pub const SPACE_MAX_DEPTH: usize = 3;
+/// Прогресс эмитим не чаще раза на N узлов (иначе eventos штормит вебвью).
+const SPACE_PROGRESS_EVERY: usize = 200;
+
+/// Прогресс-хук обхода: (просмотрено узлов, текущий путь).
+/// Возвращает Err для кооперативной отмены — обход останавливается.
+pub type ProgressHook<'a> = Option<&'a mut dyn FnMut(usize, &str) -> Result<(), String>>;
+
+/// Один проход с агрегацией: считаем размеры всех узлов ДО `depth` и
+/// строим дерево за один обход. В отличие от `child_sizes` (который зовёт
+/// `folder_size` на каждого ребёнка и дублирует обход кратно) каждый файл
+/// читается ровно один раз.
+///
+/// Симлинки не обходим и не считаем. Непрочитаемые каталоги → `incomplete`.
+/// Превышение лимита узлов → `truncated` (дерево обрезано честно).
+pub fn space_report(
+    root: &Path,
+    depth: usize,
+    mut hook: ProgressHook,
+) -> Result<SpaceReport, String> {
+    let depth = depth.min(SPACE_MAX_DEPTH);
+    let root_meta = fs::symlink_metadata(root).map_err(|e| e.to_string())?;
+    if !root_meta.is_dir() {
+        return Err("это не папка".into());
+    }
+
+    // Агрегаты по реальным каталогам (включая корень): байты/файлы/дир-счётчики.
+    let mut agg: HashMap<PathBuf, (u64, usize, usize)> = HashMap::new();
+    agg.insert(root.to_path_buf(), (0, 0, 0));
+    // Размеры файлов: в agg файлы не кладём (иначе агрегация вверх запутается),
+    // а для дерева узлов-файлов размер нужен.
+    let mut file_sizes: HashMap<PathBuf, u64> = HashMap::new();
+    let mut children_of: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+    let mut nodes_seen = 1usize; // корень
+    let mut truncated = false;
+    let mut incomplete = false;
+    let mut files_seen = 0usize;
+
+    // Стек: (каталог, глубина). Глубина корня — 0.
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, d)) = stack.pop() {
+        let rd = match fs::read_dir(&dir) {
+            Ok(r) => r,
+            Err(_) => {
+                incomplete = true;
+                continue;
+            }
+        };
+        let mut dir_dirs = 0usize;
+        // Файлы этого каталога: сначала колим в буфер, агрегируем вверх
+        // ПОСЛЕ цикла — иначе borrow checker ругается на двойной мутабельный
+        // доступ к agg (entry каталога + get_mut предков).
+        let mut file_bytes: Vec<(PathBuf, u64)> = Vec::new();
+        for item in rd.flatten() {
+            if nodes_seen >= SPACE_MAX_NODES {
+                truncated = true;
+                break;
+            }
+            let ft = match item.file_type() {
+                Ok(t) => t,
+                Err(_) => {
+                    incomplete = true;
+                    continue;
+                }
+            };
+            // file_type() не следует по симлинкам — то, что нужно.
+            if ft.is_symlink() {
+                continue;
+            }
+            let p = item.path();
+            nodes_seen += 1;
+            files_seen += 1;
+            if files_seen % SPACE_PROGRESS_EVERY == 0 {
+                if let Some(h) = hook.as_deref_mut() {
+                    h(files_seen, &p.to_string_lossy())?;
+                }
+            }
+            if ft.is_dir() {
+                dir_dirs += 1;
+                children_of.entry(dir.clone()).or_default().push(p.clone());
+                agg.entry(p.clone()).or_insert((0, 0, 0));
+                // Спускаемся, пока глубина детей не превысит depth.
+                if d + 1 <= depth {
+                    stack.push((p, d + 1));
+                }
+            } else if ft.is_file() {
+                let bytes = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                file_sizes.insert(p.clone(), bytes);
+                file_bytes.push((p, bytes));
+            }
+        }
+        // DIRECT-файлы каталога: в список детей.
+        for (p, _) in &file_bytes {
+            children_of.entry(dir.clone()).or_default().push(p.clone());
+        }
+        let e = agg.entry(dir.clone()).or_insert((0, 0, 0));
+        e.2 = dir_dirs;
+        // Агрегация ВВЕРХ: файл входит в размер каждого каталога-родителя
+        // на пути до корня, ВКЛЮЧАЯ сам dir (его direct-дети). Один проход —
+        // никаких двойных начислений: каждый файл поднимается по цепочке
+        // parent() ровно один раз.
+        for (p, bytes) in &file_bytes {
+            let mut cur = Some(p.as_path());
+            while let Some(node) = cur {
+                if let Some(pe) = agg.get_mut(node) {
+                    pe.0 += bytes;
+                    pe.1 += 1;
+                }
+                cur = node.parent();
+            }
+        }
+        if dir_dirs > 0 {
+            let mut cur = dir.parent();
+            while let Some(parent) = cur {
+                if let Some(pe) = agg.get_mut(parent) {
+                    pe.2 += dir_dirs;
+                }
+                cur = parent.parent();
+            }
+        }
+    }
+
+    // Сборка дерева из агрегатов (рекурсия ограничена depth).
+    fn build(
+        path: &Path,
+        agg: &HashMap<PathBuf, (u64, usize, usize)>,
+        file_sizes: &HashMap<PathBuf, u64>,
+        children_of: &HashMap<PathBuf, Vec<PathBuf>>,
+        depth: usize,
+        d: usize,
+        truncated: bool,
+    ) -> SpaceNode {
+        // Узел-каталог: агрегат; узел-файл: его размер из file_sizes.
+        let (mut bytes, mut files, dirs) = agg.get(path).copied().unwrap_or((0, 0, 0));
+        if let Some(sz) = file_sizes.get(path) {
+            bytes = *sz;
+            files = 1;
+        }
+        // is_dir берём из agg (каталог там точно есть) либо из метаданных без
+        // по симлинкам: path.is_dir() следует по ссылкам и солгал бы.
+        let is_dir = agg.contains_key(path)
+            || fs::symlink_metadata(path).map(|m| m.is_dir()).unwrap_or(false);
+        let mut node = SpaceNode {
+            path: path.to_string_lossy().into_owned(),
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.to_string_lossy().into_owned()),
+            is_dir,
+            bytes,
+            files,
+            dirs,
+            children: Vec::new(),
+            truncated,
+        };
+        if d < depth {
+            if let Some(kids) = children_of.get(path) {
+                let mut nodes: Vec<SpaceNode> = kids
+                    .iter()
+                    .map(|k| build(k, agg, file_sizes, children_of, depth, d + 1, truncated))
+                    .collect();
+                nodes.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+                node.children = nodes;
+            }
+        }
+        node
+    }
+
+    let tree = build(root, &agg, &file_sizes, &children_of, depth, 0, truncated);
+
+    // Объём диска: statvfs по mount-точке корня (тот же приём, что disk_info).
+    let (disk_total, disk_free) = statvfs_totals(root);
+    let (tb, tf, td) = agg.get(root).copied().unwrap_or((0, 0, 0));
+
+    Ok(SpaceReport {
+        root: root.to_string_lossy().into_owned(),
+        tree,
+        total_bytes: tb,
+        total_files: tf,
+        total_dirs: td,
+        disk_total,
+        disk_free,
+        truncated,
+        incomplete,
+        calculated_at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0),
+    })
+}
+
+/// Общий объём и свободное место диска, на котором лежит `path` (0, если не вышло).
+fn statvfs_totals(path: &Path) -> (u64, u64) {
+    use std::ffi::CString;
+    let Ok(c) = CString::new(path.to_string_lossy().as_bytes()) else {
+        return (0, 0);
+    };
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statvfs(c.as_ptr(), &mut st) };
+    if rc != 0 {
+        return (0, 0);
+    }
+    let bsize = st.f_bsize as u64;
+    (bsize * st.f_blocks as u64, bsize * st.f_bavail as u64)
+}
+
+/// Кэш карты места: отдельный файл `space-report.json` в том же каталоге.
+///
+/// ПОЧЕМУ НЕ `space.json`: там живут записи разбивок 0.2.6 (`BreakdownEntry`),
+/// структура несовместима — общий файл заставил бы либо плодить serde-теги,
+/// либо ломать старый кэш. Разные файлы — разная эволюция.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpaceReportEntry {
+    pub root: String,
+    pub depth: usize,
+    pub total_bytes: u64,
+    pub total_files: usize,
+    pub total_dirs: usize,
+    pub disk_total: u64,
+    pub disk_free: u64,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default)]
+    pub incomplete: bool,
+    pub cached_at: i64,
+}
+
+/// TTL кэша карты места: ~10 минут (роадмап).
+pub const SPACE_CACHE_TTL_SECS: i64 = 600;
+
+/// Прочитать кэш отчётов из заданного каталога (ради тестов).
+pub fn read_space_reports_from(dir: &Path) -> HashMap<String, SpaceReportEntry> {
+    let Ok(text) = fs::read_to_string(dir.join("space-report.json")) else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Записать кэш отчётов АТОМАРНО в заданный каталог (ради тестов).
+pub fn write_space_reports_in(
+    dir: &Path,
+    cache: &HashMap<String, SpaceReportEntry>,
+) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = dir.join("space-report.json");
+    let tmp = path.with_extension("json.tmp");
+    let text = serde_json::to_string(cache).map_err(|e| e.to_string())?;
+    fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+/// Кэш-ключ карты места: путь + глубина.
+fn space_key(root: &Path, depth: usize) -> String {
+    format!("{}|{}", root.to_string_lossy(), depth)
+}
+
+/// Отчёт с кэшем и TTL: годная запись (возраст < TTL, тот же root/depth)
+/// отдаётся без обхода; `force` — пересчитать заново.
+///
+/// В кэш кладём ТОЛЬКО агрегаты (дерево не сериализуем в кэш — оно большое
+/// и устаревает вместе с папкой): при попадании в кэш строим дерево из
+/// сохранённых чисел через `space_report` нельзя — поэтому кэш-ветка
+/// возвращает `tree` пустым, а `truncated/incomplete` — как было.
+/// Фронт 0.2.8 для карты использует живой расчёт; кэш — для «доли диска».
+pub fn space_report_cached(
+    root: &Path,
+    depth: usize,
+    force: bool,
+    cache_dir: &Path,
+) -> Result<SpaceReport, String> {
+    let key = space_key(root, depth);
+    let mut cache = read_space_reports_from(cache_dir);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    if !force {
+        if let Some(e) = cache.get(&key) {
+            let fresh = now - e.cached_at < SPACE_CACHE_TTL_SECS;
+            if fresh && e.root == root.to_string_lossy() && e.depth == depth {
+                return Ok(SpaceReport {
+                    root: e.root.clone(),
+                    tree: SpaceNode {
+                        path: e.root.clone(),
+                        name: root
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                        is_dir: true,
+                        bytes: e.total_bytes,
+                        files: e.total_files,
+                        dirs: e.total_dirs,
+                        children: Vec::new(),
+                        truncated: e.truncated,
+                    },
+                    total_bytes: e.total_bytes,
+                    total_files: e.total_files,
+                    total_dirs: e.total_dirs,
+                    disk_total: e.disk_total,
+                    disk_free: e.disk_free,
+                    truncated: e.truncated,
+                    incomplete: e.incomplete,
+                    calculated_at: e.cached_at,
+                });
+            }
+        }
+    }
+    let rep = space_report(root, depth, None)?;
+    cache.insert(
+        key,
+        SpaceReportEntry {
+            root: rep.root.clone(),
+            depth,
+            total_bytes: rep.total_bytes,
+            total_files: rep.total_files,
+            total_dirs: rep.total_dirs,
+            disk_total: rep.disk_total,
+            disk_free: rep.disk_free,
+            truncated: rep.truncated,
+            incomplete: rep.incomplete,
+            cached_at: now,
+        },
+    );
+    let _ = write_space_reports_in(cache_dir, &cache);
+    Ok(rep)
+}
+
 // ==================== размер папок ====================
 
 /// Размер дерева: байты и число файлов.

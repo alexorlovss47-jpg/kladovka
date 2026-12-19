@@ -17,7 +17,8 @@ import { dict } from "../src/i18n.ts";
 import { shouldShowOnboarding, dismissOnboarding, ONBOARDING_KEY } from "../src/onboarding.ts";
 import { isNewer } from "../src/hooks/useUpdateCheck.ts";
 import { sharePercent, sortRowsBySize, kindLabelKey, kindIcon, hasContent } from "../src/kindcats.ts";
-import type { ActionName, AppEntry, Entry, KindBreakdown, KindRow } from "../src/types.ts";
+import { flattenTree, topNodes, diskUsedPercent, hasSpaceContent } from "../src/space.ts";
+import type { ActionName, AppEntry, Entry, KindBreakdown, KindRow, SpaceNode, SpaceReport } from "../src/types.ts";
 
 type Combo = {
   key: string;
@@ -547,4 +548,83 @@ test("hasContent отличает пустую папку от непустой"
   };
   assert.equal(hasContent(empty), false);
   assert.equal(hasContent(full), true);
+});
+
+// ---------- 0.2.7: карта места ----------
+
+const node = (name: string, bytes: number, children: SpaceNode[] = []): SpaceNode => ({
+  path: `/${name}`,
+  name,
+  is_dir: children.length > 0 || !name.includes("."),
+  bytes,
+  files: 0,
+  dirs: children.length,
+  children,
+  truncated: false,
+});
+
+const report = (tree: SpaceNode, total: number, diskTotal = 0, diskFree = 0): SpaceReport => ({
+  root: tree.path,
+  tree,
+  total_bytes: total,
+  total_files: 0,
+  total_dirs: 0,
+  disk_total: diskTotal,
+  disk_free: diskFree,
+  truncated: false,
+  incomplete: false,
+  calculated_at: 0,
+});
+
+test("flattenTree разворачивает дерево в порядок родитель-дети", () => {
+  const tree = node("root", 300, [node("a", 200, [node("a1", 150)]), node("b", 100)]);
+  const rows = flattenTree(tree, 300);
+  assert.deepEqual(rows.map((r) => r.node.name), ["root", "a", "a1", "b"]);
+  assert.equal(rows[0].depth, 0);
+  assert.equal(rows[2].depth, 2);
+  assert.equal(rows[0].percent, 100);
+  assert.ok(Math.abs(rows[1].percent - 200 / 3) < 1e-9, "percent = bytes/total*100");
+});
+
+test("flattenTree не делит на ноль", () => {
+  const tree = node("root", 0);
+  const rows = flattenTree(tree, 0);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].percent, 0);
+});
+
+test("topNodes сортирует по убыванию и ограничивает", () => {
+  const tree = node("root", 600, [node("a", 100), node("b", 500), node("c", 300)]);
+  // Корень — тоже узел, поэтому в топ-2 попадут root и b.
+  const top = topNodes(tree, 2);
+  assert.deepEqual(top.map((n) => n.name), ["root", "b"]);
+  assert.equal(topNodes(tree, 10).length, 4, "всё дерево при limit > узлов");
+});
+
+test("diskUsedPercent считает занятость и не делит на ноль", () => {
+  const r = report(node("root", 50), 50, 100, 25);
+  assert.equal(diskUsedPercent(r), 75);
+  const empty = report(node("root", 0), 0, 0, 0);
+  assert.equal(diskUsedPercent(empty), 0);
+  const full = report(node("root", 0), 0, 100, 0);
+  assert.equal(diskUsedPercent(full), 100);
+});
+
+test("hasSpaceContent отличает пустую карту от непустой", () => {
+  const empty = report(node("root", 0), 0);
+  const full = report(node("root", 10, [node("a", 10)]), 10);
+  assert.equal(hasSpaceContent(empty), false);
+  assert.equal(hasSpaceContent(full), true);
+});
+
+test("ключи space-строк есть в обоих словарях", () => {
+  const keys = [
+    "spaceTitle", "spaceRecalc", "spaceCancel", "spaceCalculating", "spaceEmpty",
+    "spaceTotal", "spaceOfDisk", "spaceDiskFree", "spaceTopTitle", "spaceTruncated",
+    "spaceIncomplete", "spaceNoContent", "spaceCancelHint",
+  ];
+  for (const k of keys) {
+    assert.ok(k in dict.ru, `ru: нет ${k}`);
+    assert.ok(k in dict.en, `en: нет ${k}`);
+  }
 });

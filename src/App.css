@@ -395,6 +395,136 @@ body,
   margin-top: 0;
 }
 
+/* «Карта места» (0.2.7). */
+.space-modal {
+  width: 620px;
+}
+
+.space-path {
+  font-weight: 400;
+  color: var(--text-dim);
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.space-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0;
+}
+
+.space-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.space-label {
+  color: var(--text-dim);
+}
+
+.space-value {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.space-top {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.space-top-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  padding: 3px 6px;
+  border-radius: 6px;
+}
+
+.space-top-row:hover {
+  background: var(--bg-3, var(--bg));
+}
+
+.space-top-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.space-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  margin: 8px 0;
+}
+
+.space-tree::-webkit-scrollbar {
+  width: 10px;
+}
+
+.space-tree::-webkit-scrollbar-thumb {
+  background: var(--scroll-hover);
+  border-radius: 5px;
+  border: 2px solid var(--bg-2);
+}
+
+.space-tree-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 220px) 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.space-tree-row:hover {
+  background: var(--bg-3, var(--bg));
+}
+
+.space-tree-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.space-num {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.space-footer {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.space-footer .modal-actions {
+  margin-top: 0;
+}
+
 /* Размер программы в строке сайдбара (0.2.5). */
 .app-size {
   margin-left: auto;

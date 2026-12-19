@@ -42,6 +42,7 @@ const ICONS = {
   "play": [["path", {"d": "M8 5l11 7-11 7z"}]],
   "stop": [["rect", {"x": 6, "y": 6, "width": 12, "height": 12, "rx": 2}]],
   "layers": [["polygon", {"points": "12 3 21 8 12 13 3 8"}], ["path", {"d": "M3 13l9 5 9-5"}]],
+  "pie": [["path", {"d": "M21.21 15.89A10 10 0 1 1 8 2.83"}], ["path", {"d": "M22 12A10 10 0 0 0 12 2v10z"}]],
   "app": [["rect", {"x": 3, "y": 3, "width": 18, "height": 18, "rx": 5}], ["rect", {"x": 8.5, "y": 8.5, "width": 7, "height": 7, "rx": 1.5}]],
   "chevron": [["path", {"d": "M9 6l6 6-6 6"}]],
   // 0.2.4: иконки типов хвостов

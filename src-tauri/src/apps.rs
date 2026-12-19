@@ -64,6 +64,12 @@ fn app_cache_dir() -> Option<PathBuf> {
     dirs::home_dir().map(|h| h.join("Library/Caches/com.kladovka.desktop"))
 }
 
+/// Тот же каталог кэша, но публично: карта места (0.2.7) пишет `space-report.json`
+/// туда же, где `app-sizes.json` и `space.json`.
+pub fn cache_dir() -> Option<PathBuf> {
+    app_cache_dir()
+}
+
 /// Прочитать кэш размеров. Битый/отсутствующий файл — пустой кэш, без паники.
 pub fn read_app_sizes() -> HashMap<String, AppSizeEntry> {
     let Some(path) = app_cache_dir().map(|d| d.join("app-sizes.json")) else {
