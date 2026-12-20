@@ -9,7 +9,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use file_manager_lib::search::{find_duplicates, largest_files, walk_filtered, SearchFilter};
+use file_manager_lib::search::{find_duplicates, largest_files, oldest_large_files, walk_filtered, SearchFilter};
 
 fn sandbox(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -240,6 +240,66 @@ fn largest_лимит_меньше_числа_файлов() {
     assert_eq!(top.len(), 5);
     let sizes: Vec<u64> = top.iter().map(|e| e.size.unwrap()).collect();
     assert_eq!(sizes, [200, 190, 180, 170, 160]);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+// ---------- самые старые большие (0.2.9) ----------
+
+/// Поставить файлу mtime в прошлое.
+fn set_old(path: &Path, days: u64) {
+    let past = SystemTime::now() - Duration::from_secs(days * 24 * 3600);
+    filetime::set_file_times(path, past.into(), past.into()).unwrap();
+}
+
+#[test]
+fn oldest_фильтрует_по_возрасту_и_размеру() {
+    let d = sandbox("oldest");
+    write(&d.join("old_big.bin"), &[1u8; 5000]); // старый и крупный — проходит
+    write(&d.join("old_small.bin"), &[1u8; 10]); // старый, но мельче порога
+    write(&d.join("new_big.bin"), &[1u8; 5000]); // крупный, но свежий
+    set_old(&d.join("old_big.bin"), 400);
+    set_old(&d.join("old_small.bin"), 400);
+    let cutoff = (SystemTime::now() - Duration::from_secs(365 * 24 * 3600))
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+
+    let out = oldest_large_files(&d, 10, 1024, cutoff, false);
+    assert_eq!(names(&out), ["old_big.bin"], "только старый и крупный");
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn oldest_сортирует_старые_сверху_и_режет_лимитом() {
+    let d = sandbox("oldest2");
+    write(&d.join("a.bin"), &[1u8; 3000]);
+    write(&d.join("b.bin"), &[1u8; 4000]);
+    write(&d.join("c.bin"), &[1u8; 5000]);
+    set_old(&d.join("a.bin"), 100); // самый старый
+    set_old(&d.join("b.bin"), 50);
+    set_old(&d.join("c.bin"), 20);
+    let cutoff = (SystemTime::now() - Duration::from_secs(10 * 24 * 3600))
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+
+    let out = oldest_large_files(&d, 2, 1024, cutoff, false);
+    assert_eq!(names(&out), ["a.bin", "b.bin"], "возраст первичен, лимит режет");
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn oldest_скрывает_скрытые_и_не_падает_на_несуществующем() {
+    let d = sandbox("oldest3");
+    write(&d.join(".hidden.bin"), &[1u8; 5000]);
+    set_old(&d.join(".hidden.bin"), 400);
+    let cutoff = (SystemTime::now() - Duration::from_secs(365 * 24 * 3600))
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert!(oldest_large_files(&d, 10, 1024, cutoff, false).is_empty());
+    assert_eq!(oldest_large_files(&d, 10, 1024, cutoff, true).len(), 1);
+    assert!(oldest_large_files(Path::new("/nonexistent/kladovka-test"), 10, 1024, cutoff, false).is_empty());
     fs::remove_dir_all(&d).unwrap();
 }
 

@@ -234,6 +234,62 @@ fn smallest_index(v: &[Entry]) -> Option<usize> {
     v.iter().enumerate().min_by_key(|(_, e)| (e.size, &e.name)).map(|(i, _)| i)
 }
 
+/// «Самые старые большие» — файлы крупнее `min_size`, не менявшиеся с
+/// `cutoff` (unix-секунды), отсортированные от самых старых.
+///
+/// Отличие от `largest_files`: здесь первичен возраст (пока не вылезут
+/// «килобайты-скелеты» порогом по размеру), а размер — второй критерий
+/// внутри одной даты. Нужен для экрана «Место»: показать, что можно
+/// вынести, потому что к нему давно не прикасались.
+pub fn oldest_large_files(
+    root: &Path,
+    limit: usize,
+    min_size: u64,
+    cutoff: i64,
+    include_hidden: bool,
+) -> Vec<Entry> {
+    let mut out: Vec<Entry> = Vec::new();
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    let max_depth = 64;
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > max_depth {
+            continue;
+        }
+        let rd = match fs::read_dir(&dir) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        for item in rd.flatten() {
+            let p = item.path();
+            let is_dir = item.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            let Some(e) = entry_from(&p, is_dir) else { continue };
+            if is_dir {
+                if e.is_symlink {
+                    continue;
+                }
+                let hidden = e.is_hidden || is_mac_metadata_name(&e.name);
+                if include_hidden || !hidden {
+                    stack.push((p, depth + 1));
+                }
+            } else if (include_hidden || !e.is_hidden)
+                && e.size.unwrap_or(0) >= min_size
+                && e.modified.map(|m| m > 0 && m <= cutoff).unwrap_or(false)
+            {
+                out.push(e);
+            }
+        }
+    }
+    // Возраст первичен: старые сверху; в рамках одного mtime — крупные.
+    out.sort_by(|a, b| {
+        a.modified
+            .unwrap_or(0)
+            .cmp(&b.modified.unwrap_or(0))
+            .then_with(|| b.size.unwrap_or(0).cmp(&a.size.unwrap_or(0)))
+    });
+    out.truncate(limit);
+    out
+}
+
 /// Группа дубликатов.
 #[derive(Debug, Clone, Serialize)]
 pub struct DuplicateGroup {

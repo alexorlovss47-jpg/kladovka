@@ -31,6 +31,7 @@ import { UninstallDialog } from "./components/UninstallDialog";
 import { AppFootprintModal } from "./components/AppFootprintModal";
 import { FolderExplainModal } from "./components/FolderExplainModal";
 import { SpaceMapModal } from "./components/SpaceMapModal";
+import { SpacePanel } from "./components/SpacePanel";
 import type { AppEntry, AppFootprint, LeftoverEntry, RemovalOutcome } from "./types";
 import { OperationsPanel } from "./components/OperationsPanel";
 import { ContextMenu, type MenuTarget } from "./components/ContextMenu";
@@ -82,6 +83,8 @@ export default function App() {
   const [explainPath, setExplainPath] = useState<string | null>(null);
   // «Карта места» (0.2.7): папка, для которой открыт разбор.
   const [spacePath, setSpacePath] = useState<string | null>(null);
+  // Экран «Место» (0.2.9): полноразмерная карта из сайдбара.
+  const [spaceScreen, setSpaceScreen] = useState(false);
 
   // Пересчёт следа из карточки: обновляем размеры в списке программ,
   // чтобы сайдбар сразу показал честные числа без перезапуска.
@@ -498,6 +501,7 @@ export default function App() {
         showOnboarding ||
         searchOpen ||
         extrasOpen ||
+        spaceScreen ||
         !!uninstall ||
         !!ops.conflict ||
         !!ops.dialog;
@@ -618,6 +622,7 @@ export default function App() {
         onLaunchApp={(path) => invoke("open_path", { path }).catch(() => {})}
         onUninstallApp={(app) => setUninstall({ app, error: null, busy: false, done: false, partial: false, protectedPaths: [] })}
         onAppDetails={(app) => setFootprintApp(app)}
+        onOpenSpace={() => setSpaceScreen(true)}
       />
 
       <main className="main">
@@ -990,6 +995,28 @@ export default function App() {
             onConfirm={() => void confirmUninstall()}
             onCancel={() => setUninstall(null)}
             onTrashLeftovers={(paths) => void trashLeftovers(paths)}
+          />
+        )}
+
+        {spaceScreen && (
+          <SpacePanel
+            t={t}
+            onClose={() => setSpaceScreen(false)}
+            onOpenPath={(path, isDir) => {
+              setSpaceScreen(false);
+              if (isDir) api.go(activeId, path);
+              else invoke("open_path", { path }).catch((err) => api.setError(activeId, String(err)));
+            }}
+            onReveal={(path) => void invoke("reveal_path", { path })}
+            onTrash={async (paths) => {
+              try {
+                await invoke("trash_paths", { paths });
+                api.refreshAll();
+                return null;
+              } catch (e) {
+                return String(e);
+              }
+            }}
           />
         )}
 

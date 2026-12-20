@@ -2717,3 +2717,264 @@ button:focus-visible,
   border-radius: 50%;
   background: var(--accent);
 }
+
+/* ---------- экран «Место» (0.2.9) ---------- */
+
+.space-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  overflow-y: auto;
+}
+
+.space-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.space-head-l {
+  min-width: 0;
+}
+
+.space-head-r {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.space-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chip {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 20px;
+  background: var(--bg-3);
+  color: var(--text-dim);
+  border: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+
+.space-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.space-map {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.space-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-dim);
+}
+
+.space-crumbs .crumb {
+  font-size: 11.5px;
+  padding: 3px 9px;
+}
+
+.treemap {
+  width: 100%;
+  height: clamp(240px, 42vh, 460px);
+  display: block;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-2);
+}
+
+.tm-rect {
+  fill: hsl(210 62% 52%);
+  fill-opacity: 0.55;
+  stroke: var(--bg);
+  stroke-width: 1.5;
+  cursor: pointer;
+}
+
+.tm-rect:hover {
+  fill-opacity: 0.8;
+}
+
+.tm-rect.tm-file {
+  fill: hsl(160 45% 45%);
+}
+
+.tm-rect.tm-rest {
+  fill: var(--bg-3);
+  fill-opacity: 1;
+  cursor: default;
+}
+
+.tm-rect.tm-sel {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+.tm-label {
+  fill: var(--text);
+  font-size: 15px;
+  opacity: 0.9;
+}
+
+.tm-label.tm-sub {
+  font-size: 12.5px;
+  opacity: 0.65;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="light"] .tm-label {
+  fill: #10131a;
+}
+
+.space-legend {
+  display: flex;
+  gap: 16px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.space-legend .sw {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 5px;
+}
+
+.space-legend .tm-file-sw {
+  background: hsl(160 45% 45% / 0.65);
+}
+
+.space-legend .tm-dir-sw {
+  background: hsl(210 62% 52% / 0.65);
+}
+
+.space-legend .tm-rest-sw {
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+}
+
+.space-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  flex-wrap: wrap;
+}
+
+.space-action-name {
+  font-size: 12px;
+  color: var(--text);
+  margin-right: auto;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.space-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .space-cols {
+    grid-template-columns: 1fr;
+  }
+}
+
+.space-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.space-file-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  padding: 4px 8px;
+  color: var(--text);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.space-file-row:hover {
+  background: var(--hover-bg);
+}
+
+.space-file-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.space-file-size {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.space-plaque {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 10px;
+  margin-top: 8px;
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--text);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.space-plaque:hover {
+  background: var(--hover-bg);
+  border-color: var(--accent);
+}
+
+.space-plaque-sub {
+  color: var(--text-dim);
+  font-size: 10.5px;
+}

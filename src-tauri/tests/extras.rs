@@ -571,7 +571,13 @@ fn space_report_disk_totals_use_frsize() {
     assert_eq!(unsafe { libc::statvfs(c.as_ptr(), &mut st) }, 0);
     let unit = st.f_frsize as u64;
     assert_eq!(rep.disk_total, unit * st.f_blocks as u64);
-    assert_eq!(rep.disk_free, unit * st.f_bavail as u64);
+    // Свободное место — величина живая: между space_report и контрольным
+    // statvfs любой процесс мог что-то записать. Точность сравниваем с
+    // допуском 256 МиБ, а ловушку f_bsize ловит assert_ne ниже (256×
+    // расхождение с допуском не промахнуться).
+    let expect_free = unit * st.f_bavail as u64;
+    let slack = (rep.disk_free.abs_diff(expect_free)) as i64;
+    assert!(slack <= 256 * 1024 * 1024, "disk_free разошёлся с statvfs на {slack} байт");
     // Тавтология-защита: f_bsize на APFS = f_frsize * 256, т.е. старая
     // формула дала бы ровно 256-кратное расхождение — убеждаемся, что
     // мы НЕ в этой ловушке (если f_bsize != f_frsize, цифры обязаны

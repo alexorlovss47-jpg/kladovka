@@ -1732,6 +1732,32 @@ async fn largest_files(root: String, limit: Option<usize>, include_hidden: Optio
     .map_err(|e| e.to_string())
 }
 
+/// «Самые старые большие» для экрана «Место» (0.2.9): крупные файлы,
+/// не менявшиеся дольше `stale_days` дней. Порог размера по умолчанию —
+/// 10 МиБ: без него первыми шли бы килобайтные скелеты годовалой давности.
+#[tauri::command]
+async fn oldest_files(
+    root: String,
+    limit: Option<usize>,
+    stale_days: Option<u64>,
+    min_size: Option<u64>,
+    include_hidden: Option<bool>,
+) -> Result<Vec<Entry>, String> {
+    let root_path = expand(&root);
+    let cutoff = search::now_unix() - (stale_days.unwrap_or(365).clamp(1, 3650) as i64).saturating_mul(86_400);
+    tokio::task::spawn_blocking(move || {
+        search::oldest_large_files(
+            &root_path,
+            limit.unwrap_or(20).clamp(1, 200),
+            min_size.unwrap_or(10 * 1024 * 1024),
+            cutoff,
+            include_hidden.unwrap_or(false),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn find_duplicates(root: String, limit: Option<usize>) -> Result<Vec<search::DuplicateGroup>, String> {
     let root_path = expand(&root);
@@ -2050,6 +2076,7 @@ pub fn run() {
             read_text_preview,
             advanced_search,
             largest_files,
+            oldest_files,
             find_duplicates,
             create_archive,
             extract_archive,

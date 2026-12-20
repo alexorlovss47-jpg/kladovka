@@ -21,6 +21,8 @@ type Props = {
   onUninstallApp: (app: AppEntry) => void;
   /** Карточка «След программы» (0.2.5): размер и хвосты без удаления. */
   onAppDetails: (app: AppEntry) => void;
+  /** Экран «Место» (0.2.9): где живёт карта места. */
+  onOpenSpace: () => void;
 };
 
 export function Sidebar({
@@ -35,6 +37,7 @@ export function Sidebar({
   onLaunchApp,
   onUninstallApp,
   onAppDetails,
+  onOpenSpace,
 }: Props) {
   const fmtSize = fmtSizeWith(t);
   const [appsOpen, setAppsOpen] = useState(false);
@@ -190,6 +193,13 @@ export function Sidebar({
           )}
         </div>
       ))}
+
+      <button className="space-plaque" onClick={onOpenSpace} title={t.spaceScreenHint}>
+        <span>
+          <Icon name="pie" size={13} /> {t.spaceScreen}
+        </span>
+        <span className="space-plaque-sub">{t.spaceScreenHint}</span>
+      </button>
     </aside>
   );
 }

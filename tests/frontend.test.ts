@@ -628,3 +628,95 @@ test("ключи space-строк есть в обоих словарях", () =
     assert.ok(k in dict.en, `en: нет ${k}`);
   }
 });
+
+// ---------- treemap (0.2.9) ----------
+
+import { layoutTreemap, treemapFromChildren } from "../src/treemap.ts";
+import type { TreemapInput } from "../src/treemap.ts";
+
+const tm = (vals: number[]): TreemapInput[] =>
+  vals.map((v, i) => ({ key: "k" + i, value: v, label: "l" + i }));
+
+test("treemap: пустой/нулевой вход даёт пустую раскладку", () => {
+  assert.deepEqual(layoutTreemap([], 0, 0, 800, 600), []);
+  assert.deepEqual(layoutTreemap(tm([0, -5]), 0, 0, 800, 600), []);
+  assert.deepEqual(layoutTreemap(tm([5]), 0, 0, 0, 600), []);
+});
+
+test("treemap: один элемент занимает весь регион", () => {
+  const [r] = layoutTreemap(tm([42]), 10, 20, 300, 400);
+  assert.ok(Math.abs(r.x - 10) < 1e-9 && Math.abs(r.y - 20) < 1e-9);
+  assert.ok(Math.abs(r.w - 300) < 1e-9 && Math.abs(r.h - 400) < 1e-9);
+});
+
+test("treemap: все положительные элементы разложены и вписаны в регион", () => {
+  const cases = [
+    [1000, 600, 400, 300, 200, 100],
+    [5, 5, 5, 5],
+    [50, 1, 1, 1, 1],
+    [7, 6, 5, 4, 3, 2, 1, 1, 1, 1],
+  ];
+  for (const vals of cases) {
+    for (const [W, H] of [[800, 600], [600, 800], [1600, 300]] as const) {
+      const rects = layoutTreemap(tm(vals), 0, 0, W, H);
+      assert.equal(rects.length, vals.length, `все элементы: ${vals} @ ${W}x${H}`);
+      const keys = new Set(rects.map((r) => r.key));
+      assert.equal(keys.size, vals.length, "ключи уникальны");
+      const area = rects.reduce((s, r) => s + r.w * r.h, 0);
+      assert.ok(Math.abs(area / (W * H) - 1) < 1e-6, `площадь = регион: ${vals} @ ${W}x${H}`);
+      for (const r of rects) {
+        assert.ok(r.w > 0 && r.h > 0, "положительные размеры");
+        assert.ok(r.x >= -1e-9 && r.y >= -1e-9, "не левее/выше региона");
+        assert.ok(r.x + r.w <= W + 1e-9 && r.y + r.h <= H + 1e-9, "не правее/ниже региона");
+      }
+    }
+  }
+});
+
+test("treemap: площадь плитки пропорциональна value", () => {
+  const rects = layoutTreemap(tm([700, 300]), 0, 0, 100, 100);
+  const by = Object.fromEntries(rects.map((r) => [r.key, r]));
+  // Регион 100×100 = 10000 px², доли 70/30.
+  assert.ok(Math.abs(by.k0.w * by.k0.h - 7000) < 1e-6, "70% площади");
+  assert.ok(Math.abs(by.k1.w * by.k1.h - 3000) < 1e-6, "30% площади");
+});
+
+test("treemap: пересечений нет", () => {
+  const rects = layoutTreemap(tm([9, 8, 7, 6, 5, 4, 3, 2, 1]), 0, 0, 500, 400);
+  for (let a = 0; a < rects.length; a++) {
+    for (let b = a + 1; b < rects.length; b++) {
+      const A = rects[a], B = rects[b];
+      const overlap = Math.max(0, Math.min(A.x + A.w, B.x + B.w) - Math.max(A.x, B.x)) *
+        Math.max(0, Math.min(A.y + A.h, B.y + B.h) - Math.max(A.y, B.y));
+      assert.ok(overlap < 1e-6, `плитки ${A.key} и ${B.key} не пересекаются`);
+    }
+  }
+});
+
+test("treemap: вход не мутируется, сортировка не важна", () => {
+  const input = tm([100, 60, 40]);
+  const snapshot = JSON.stringify(input);
+  layoutTreemap(input, 0, 0, 800, 600);
+  assert.equal(JSON.stringify(input), snapshot);
+  const a = layoutTreemap(tm([100, 60, 40]), 0, 0, 800, 600);
+  const b = layoutTreemap(tm([40, 100, 60]), 0, 0, 800, 600);
+  // Ключи привязаны к порядку входа, поэтому сравниваем только геометрию.
+  const geom = (rs: typeof a) =>
+    rs.map((r) => `${r.x.toFixed(3)},${r.y.toFixed(3)},${r.w.toFixed(3)},${r.h.toFixed(3)}`).sort();
+  assert.deepEqual(geom(a), geom(b), "одинаковая геометрия независимо от порядка входа");
+});
+
+test("treemapFromChildren: остаток.parent-сумма-детей уходит в серую плитку", () => {
+  const kids = [
+    { path: "/a", name: "a", bytes: 100, is_dir: true },
+    { path: "/b", name: "b", bytes: 50, is_dir: false },
+  ];
+  const full = treemapFromChildren(kids, 150);
+  assert.equal(full.length, 2, "дети есть, остатка нет");
+  assert.ok(!full.some((i) => i.kind === "rest"));
+  const partial = treemapFromChildren(kids, 200);
+  assert.equal(partial.length, 3);
+  const rest = partial.find((i) => i.kind === "rest");
+  assert.ok(rest && rest.value === 50, "остаток = 50 байт");
+  assert.equal(treemapFromChildren([{ path: "/z", name: "z", bytes: 0, is_dir: true }], 10).length, 1);
+});
