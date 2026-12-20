@@ -551,6 +551,36 @@ fn find_node<'a>(n: &'a file_manager_lib::extras::SpaceNode, name: &str) -> Opti
     n.children.iter().find_map(|c| find_node(c, name))
 }
 
+/// Регрессия «9 ТБ свободного на 256-гигабайтном диске»: statvfs_totals
+/// обязан брать реальный размер блока из f_frsize, а не номинальный f_bsize
+/// (на APFS f_bsize = 1 МиБ, f_frsize = 4 КиБ — старая формула завышала
+/// диск в 256 раз).
+#[test]
+fn space_report_disk_totals_use_frsize() {
+    let d = sandbox("sp-disk");
+    let rep = space_report(&d, 1, None).unwrap();
+    // Диск существует и не выдуман: объём правдоподобен, свободного не больше объёма.
+    assert!(rep.disk_total > 0, "disk_total не должен быть нулевым");
+    assert!(rep.disk_free <= rep.disk_total);
+    // Прямое сравнение с тем же statvfs, но посчитанным по f_frsize:
+    // цифры должны совпадать byte-for-byte.
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let c = CString::new(d.as_os_str().as_bytes()).unwrap();
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    assert_eq!(unsafe { libc::statvfs(c.as_ptr(), &mut st) }, 0);
+    let unit = st.f_frsize as u64;
+    assert_eq!(rep.disk_total, unit * st.f_blocks as u64);
+    assert_eq!(rep.disk_free, unit * st.f_bavail as u64);
+    // Тавтология-защита: f_bsize на APFS = f_frsize * 256, т.е. старая
+    // формула дала бы ровно 256-кратное расхождение — убеждаемся, что
+    // мы НЕ в этой ловушке (если f_bsize != f_frsize, цифры обязаны
+    // отличаться от наивного умножения на f_bsize).
+    if st.f_bsize as u64 != unit {
+        assert_ne!(rep.disk_total, st.f_bsize as u64 * st.f_blocks as u64);
+    }
+}
+
 #[test]
 fn space_report_sums_are_consistent() {
     let d = sandbox("sp-sums");

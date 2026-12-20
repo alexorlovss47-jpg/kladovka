@@ -1148,7 +1148,15 @@ pub fn space_report(
 }
 
 /// Общий объём и свободное место диска, на котором лежит `path` (0, если не вышло).
-fn statvfs_totals(path: &Path) -> (u64, u64) {
+///
+/// Множитель берём из `f_frsize` (реальный размер блока), а НЕ из `f_bsize`:
+/// на APFS `f_bsize` = 1 МиБ — номинальная величина, а блоки считаются по
+/// 4 КиБ. Умножение на `f_bsize` завышало диск в 256 раз: 245 ГБ превращались
+/// в 62 ТБ, и «Карта места» показывала «свободно 9.0 ТБ» на машине, где
+/// свободных 27 ГБ (живая жалоба Сани 20.12.2026). `simple_disk` в lib.rs
+/// всегда считал через `f_frsize` — здесь была рассогласованная копия.
+/// `f_frsize == 0` встречается на редких ФС — тогда откатываемся на `f_bsize`.
+pub fn statvfs_totals(path: &Path) -> (u64, u64) {
     use std::ffi::CString;
     let Ok(c) = CString::new(path.to_string_lossy().as_bytes()) else {
         return (0, 0);
@@ -1158,7 +1166,7 @@ fn statvfs_totals(path: &Path) -> (u64, u64) {
     if rc != 0 {
         return (0, 0);
     }
-    let bsize = st.f_bsize as u64;
+    let bsize = if st.f_frsize > 0 { st.f_frsize as u64 } else { st.f_bsize as u64 };
     (bsize * st.f_blocks as u64, bsize * st.f_bavail as u64)
 }
 
