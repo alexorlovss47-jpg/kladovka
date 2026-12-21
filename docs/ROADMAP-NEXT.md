@@ -334,9 +334,9 @@ frontend=89, tsc/a11y clean; живой прогон `oldest_live` (18с на ho
 - [x] Версия в ТРЁХ файлах: `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`.
 - [x] Тег `v0.3.0` → CI на `macos-latest` (arm64) → ad-hoc подпись → пересборка DMG.
 - [x] `gh release edit v0.3.0 --notes-file` — tauri-action сам notes не пишет.
-- [ ] Скриншоты по рецепту с `CFFIXED_USER_HOME` (без личных данных), язык `en`, обе темы.
+- [x] Скриншоты по рецепту с `CFFIXED_USER_HOME` (без личных данных), язык `en`, обе темы.
 - [x] README: добавить блок про «объясняет каждый хвост» и «карту места».
-- [ ] `docs/kladovka-promotion-plan.md` — обновить под новые фичи.
+- [x] `docs/kladovka-promotion-plan.md` — обновить под новые фичи (факты 0.3.0) + `~/docs/kladovka-promo-texts.md` — готовые тексты для всех площадок.
 
 **Гейты:** `scripts/check.sh` зелёный, ассет собран и подписан, `codesign -v --deep --strict` проходит,
 проверка ассета через `hdiutil attach -readonly`.
