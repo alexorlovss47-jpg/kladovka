@@ -6,7 +6,7 @@
 
 Dual pane, tabs, multiple windows, breadcrumb paths, a duplicate finder, and safe delete to the macOS Trash.
 
-Written in Tauri 2 + Rust + React — about 13 MB as a universal build (Apple Silicon and Intel), no Electron, no terminal. Free and open source (MIT), light and dark themes, RU and EN.
+Written in Tauri 2 + Rust + React — a few MB as a universal build (Apple Silicon and Intel), no Electron, no terminal. Free and open source (MIT), light and dark themes, RU and EN.
 
 ## Why
 
@@ -43,7 +43,7 @@ Finder is fine until you copy a hundred files and get a spinner with no percenta
 - **History** — back and forward, like a browser
 - **Breadcrumb path bar** — every segment is clickable
 - **Sidebar** — Places (Home, Documents, Downloads, Desktop, Pictures, Projects) plus every mounted volume
-- **Applications section** — collapsible list of all installed apps with real icons and versions; click to launch, right-click to open the removal dialog, `⋯` reveals in Finder, with a name filter. `.app` bundles are also findable by the extension filter
+- **Applications section** — collapsible list of all installed apps with real icons and versions; click to launch, right-click to open the removal dialog, `⋯` opens the footprint card (app size, leftovers in `~/Library`, total), with a name filter. `.app` bundles are also findable by the extension filter
 - **Favourites** — star any folder; right-click the star to remove it
 - **Disks and external drives** — all volumes from `/Volumes` with usage bars, free and total via `statvfs`
 - **Symlink resolution** — following a link lands you in the real folder
@@ -73,11 +73,20 @@ Finder is fine until you copy a hundred files and get a spinner with no percenta
 - **Safe extraction** — path traversal and zip-bomb protection
 - **Permissions preserved** — file modes carry into the archive
 
+### Explaining before deleting
+
+- **Every leftover explains itself** — uninstall leftovers carry a verdict (Safe / Caution / Keep) with a plain-language reason, kind, and last-touched date, before you agree to anything
+- **App footprint card** — `⋯` next to an app: bundle size, leftovers in `~/Library`, total, measured on demand
+- **"What is in here"** — right-click any folder: categories (Docs, Media, Code, Archives, Apps, Other) with shares, the top-5 largest files, and dead files untouched for 90+ days
+- **Honest numbers** — unreadable parts are reported as "partial", never silently shown as zero; results are cached with a Recalculate button
+- **Read-only by design** — these cards explain; they never delete
+
 ### Extra tools
 
 - **Batch rename** — `{n}` patterns, name and extension filters, preview before applying
 - **Compare directories** — what was added, removed, and changed
 - **Folder size** — recursive with progress
+- **Space map** — a full screen with a treemap of your disk: drill down by clicking tiles, open / reveal / trash from the map, biggest files, and old-and-large files (10 MB+, untouched for a year)
 - **Copy path** — straight to the clipboard
 - **Create files** — txt, md, json, csv, py, rs, sh, html, plus **valid empty .docx / .xlsx** (real Office skeletons, not zero-byte files)
 - **Create folders**
@@ -85,7 +94,7 @@ Finder is fine until you copy a hundred files and get a spinner with no percenta
 
 ### Uninstalling apps
 
-Right-click an app in the **Applications** sidebar section (or use the `⋯` button only to reveal it in Finder). Kladovka opens a confirmation dialog:
+Right-click an app in the **Applications** sidebar section (or use the `⋯` button to open the footprint card first). Kladovka opens a confirmation dialog:
 
 1. **The app bundle** — click **Move to Trash**. The `.app` goes to the macOS Trash, so it's recoverable — nothing is permanently deleted. Kladovka itself cannot be removed this way. `Esc` cancels.
 2. **Leftovers** — Kladovka scans `~/Library` by the app's exact bundle id (Application Support, Application Scripts, Caches, Containers, Group Containers, Preferences, Logs, Saved Application State, LaunchAgents, Cookies, HTTPStorages, WebKit). It also recognizes team-prefixed variants (for example `XS85JU6YZ3.us.example.app`), human-readable names (for example `MacDroid`), subtargets such as `.widget` or `.extension`, and `group.*` containers. The panel lists candidates with sizes. Tick what to remove and click **Remove selected (n)** — those go to the Trash too. Matching is exact on the bundle id, so another app with a similar prefix is never touched; shared vendor folders are shown only if they carry this app's bundle id or a confirmed variant.
@@ -94,7 +103,7 @@ Right-click an app in the **Applications** sidebar section (or use the `⋯` but
 
 > **Touch ID note:** the current administrator flow uses macOS's standard password dialog. Even if Touch ID is configured for unlocking apps, this dialog may still ask for a password. Fingerprint support is not promised by this release.
 
-The `⋯` button next to an app only reveals it in Finder; actual removal goes through the dialog above.
+The `⋯` button next to an app opens the footprint card; actual removal goes through the dialog above.
 
 ### Interface
 
@@ -165,9 +174,9 @@ Everything below is remappable in Settings (`⌘,` → Keys).
 | Archives | the `zip` crate, Deflated, preserving permissions |
 | Theme and language | system settings with manual override |
 
-**Tests:** 172 Rust + 54 frontend. They cover the cases that used to cause data loss: symlinks, cycles, copying into itself, overwrite-on-create, and concurrent operations, plus `.icns` parsing, the Applications scanner, grouped app removal, privileged-output parsing, and protected-container classification.
+**Tests:** 239 Rust + 89 frontend. They cover the cases that used to cause data loss: symlinks, cycles, copying into itself, overwrite-on-create, and concurrent operations, plus `.icns` parsing, the Applications scanner, grouped app removal, privileged-output parsing, protected-container classification, leftover verdicts, footprint math, folder breakdown categories, treemap geometry, and ru/en i18n parity.
 
-**Rust commands:** `list_dir`, `copy_paths`, `move_paths`, `pause_op`, `resume_op`, `cancel_op`, `trash_paths`, `rename_path`, `create_dir`, `create_file`, `search_tree`, `advanced_search`, `largest_files`, `find_duplicates`, `create_archive`, `extract_archive`, `plan_rename`, `apply_rename`, `compare_dirs`, `folder_size`, `preview_info`, `read_text_preview`, `disk_info`, `list_apps_command`, `uninstall_app`, `find_app_leftovers`, `trash_leftovers`, `remove_app_group`, `reveal_path`, `open_path`, `new_window`.
+**Rust commands:** `list_dir`, `copy_paths`, `move_paths`, `pause_op`, `resume_op`, `cancel_op`, `remove_op`, `trash_paths`, `rename_path`, `create_dir`, `create_file`, `search_tree`, `advanced_search`, `largest_files`, `oldest_files`, `find_duplicates`, `create_archive`, `extract_archive`, `sniff_archive`, `plan_rename`, `apply_rename`, `compare_dirs`, `folder_size`, `folder_breakdown`, `space_report`, `preview_info`, `read_text_preview`, `disk_info`, `list_apps_command`, `app_footprint`, `uninstall_app`, `uninstall_app_group`, `find_app_leftovers`, `trash_leftovers`, `remove_app_group`, `reveal_path`, `open_path`, `new_window`, `latest_release`.
 
 ## Install
 
