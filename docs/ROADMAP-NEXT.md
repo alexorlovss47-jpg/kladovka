@@ -330,16 +330,20 @@ frontend=89, tsc/a11y clean; живой прогон `oldest_live` (18с на ho
 
 ### Пункты
 
-- [ ] Проверить, что 0.2.4–0.2.8 в бой работают вместе (регрессия на объём хвостов).
-- [ ] Версия в ТРЁХ файлах: `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`.
-- [ ] Тег `v0.3.0` → CI на `macos-latest` (arm64) → ad-hoc подпись → пересборка DMG.
-- [ ] `gh release edit v0.3.0 --notes-file` — tauri-action сам notes не пишет.
+- [x] Проверить, что 0.2.4–0.2.8 в бой работают вместе (регрессия на объём хвостов).
+- [x] Версия в ТРЁХ файлах: `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`.
+- [x] Тег `v0.3.0` → CI на `macos-latest` (arm64) → ad-hoc подпись → пересборка DMG.
+- [x] `gh release edit v0.3.0 --notes-file` — tauri-action сам notes не пишет.
 - [ ] Скриншоты по рецепту с `CFFIXED_USER_HOME` (без личных данных), язык `en`, обе темы.
-- [ ] README: добавить блок про «объясняет каждый хвост» и «карту места».
+- [x] README: добавить блок про «объясняет каждый хвост» и «карту места».
 - [ ] `docs/kladovka-promotion-plan.md` — обновить под новые фичи.
 
 **Гейты:** `scripts/check.sh` зелёный, ассет собран и подписан, `codesign -v --deep --strict` проходит,
 проверка ассета через `hdiutil attach -readonly`.
+
+**Итог (21.12.2026):** v0.3.0 выпущен. CI зелёный, DMG `Kladovka_0.3.0_universal.dmg` (8.0 МБ) проверен
+через `hdiutil attach -readonly`: подпись валидна, версия 0.3.0, срезы x86_64 + arm64. Notes проставлены
+из `docs/release-0.3.0.en.md`. Остались скриншоты и promotion-plan.
 
 ---
 
