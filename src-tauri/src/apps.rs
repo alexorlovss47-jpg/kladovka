@@ -483,7 +483,7 @@ pub const KLADOVKA_BUNDLE_ID: &str = "com.kladovka.desktop";
 /// ошибку при отказе ФС (root-owned бандлы, обычный пользователь без admin).
 pub fn deletion_blocker(path: &Path, bundle_id: Option<&str>) -> Option<String> {
     if bundle_id == Some(KLADOVKA_BUNDLE_ID) {
-        return Some("Кладовку нельзя удалить из неё самой".into());
+        return Some(super::kd_err("self-delete", "Кладовку нельзя удалить из неё самой"));
     }
     // Имя проверяем ПЕРВЫМ, существование — вторым. Иначе уже удалённая
     // программа (Hush.app в Корзине) даёт «не похоже на приложение»,
@@ -494,7 +494,7 @@ pub fn deletion_blocker(path: &Path, bundle_id: Option<&str>) -> Option<String> 
         .map(|n| n.to_string_lossy().to_lowercase().ends_with(".app"))
         .unwrap_or(false);
     if !looks_like_app {
-        return Some("не похоже на приложение (.app)".into());
+        return Some(super::kd_err("not-an-app", "не похоже на приложение (.app)"));
     }
     if !path.exists() {
         // Программы уже нет (уехала в Корзину мимо нас) — это НЕ отказ:
@@ -503,11 +503,11 @@ pub fn deletion_blocker(path: &Path, bundle_id: Option<&str>) -> Option<String> 
         return None;
     }
     if !path.is_dir() {
-        return Some("не похоже на приложение (.app)".into());
+        return Some(super::kd_err("not-an-app", "не похоже на приложение (.app)"));
     }
     let allowed = app_dirs();
     if !allowed.iter().any(|d| path.starts_with(d)) {
-        return Some("приложение вне /Applications и ~/Applications".into());
+        return Some(super::kd_err("outside-app-dirs", "приложение вне /Applications и ~/Applications"));
     }
     // Дополнительная страховка на случай, если bundle_id не пришёл или подменён:
     // удалять саму Кладовку нельзя ни под каким именем бандла.
@@ -516,7 +516,7 @@ pub fn deletion_blocker(path: &Path, bundle_id: Option<&str>) -> Option<String> 
         .map(|n| n.to_string_lossy().to_lowercase() == "kladovka.app")
         .unwrap_or(false);
     if is_kladovka {
-        return Some("Кладовку нельзя удалить из неё самой".into());
+        return Some(super::kd_err("self-delete", "Кладовку нельзя удалить из неё самой"));
     }
     None
 }

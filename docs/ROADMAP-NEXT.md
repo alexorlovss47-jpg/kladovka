@@ -372,3 +372,32 @@ frontend=89, tsc/a11y clean; живой прогон `oldest_live` (18с на ho
 Логика: 0.2.4–0.2.5 — отстройка от чистильщиков (самое дешёвое по риску, максимальный
 эффект на маркетинге); 0.2.6 — расширение той же идеи на папки; 0.2.7–0.2.8 — карта места
 (дороже по производительности, поэтому двумя релизами: сначала backend, потом интерфейс).
+
+
+---
+
+## 0.3.1 — Структурированные ошибки + кэш списков (22.12.2026, ВЫПОЛНЕНО, не выпущено)
+
+**Часть 1 — ошибки по кодам (бэкенд → фронт):**
+- `KladovkaError { code, detail }` + `kd_err(code, detail)` в lib.rs: команды
+  с `Result<_, String>` для известных ситуаций возвращают JSON с машинным кодом.
+- Коды: `no-sources`, `path-unsafe`, `path-outside-library`, `self-delete`,
+  `not-an-app`, `outside-app-dirs`, `no-releases`, `github-status`, `network`.
+- `deletion_blocker` (apps.rs) возвращает кодированные через `super::kd_err`.
+- Фронт `src/errors.ts`: `parseBackendError` (JSON-детект) + `errText(e, t)`
+  (код → i18n-ключ, неизвестное — detail как есть). `useFileOperations` принял
+  `t: Dict`, ошибки операций теперь переводятся на язык интерфейса.
+- i18n: 9 новых ключей `err*` в ru/en. Тесты `tests/errors.test.ts` (5).
+
+**Часть 2 — кэш списков «Место» (search.rs):**
+- `largest_files_cached` / `oldest_large_files_cached`: `list-cache.json`
+  в том же каталоге кэша, TTL 600с, атомарная запись, ключ = kind|root|limit|extra.
+- Просроченная запись → пересчёт; битый файл → пустой кэш; None → прямой расчёт.
+- Команды `largest_files`/`oldest_files` в lib.rs ходят через кэш.
+- Живой замер (~/Documents): холодный 17.7 мс → из кэша 35 мкс (~500×).
+
+**Гейты:** `scripts/check.sh` → rust=243, frontend=94, tsc=ok, a11y=ok;
+`pnpm tauri build` OK, ad-hoc подпись валидна, установлено в /Applications,
+процесс живой. `Entry` += `PartialEq` (для тестов кэша).
+
+**Перед релизом:** поднять версию в ТРЁХ файлах → чек-лист → тег `v0.3.1`.

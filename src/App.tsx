@@ -300,6 +300,7 @@ export default function App() {
     entries: activeTab?.listing?.entries ?? [],
     refresh: doRefreshAll,
     setError: (msg) => api.setError(activeId, msg),
+    t,
     clearClipboard: () => setClipboard(null),
   });
 

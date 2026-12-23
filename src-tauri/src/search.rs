@@ -290,6 +290,99 @@ pub fn oldest_large_files(
     out
 }
 
+// ---------- Кэш списков для экрана «Место» (0.3.1) ----------
+
+/// TTL кэша списков «крупнейшие/старые»: 10 минут — как у карты места.
+pub const LIST_CACHE_TTL_SECS: i64 = 600;
+
+/// Ключ кэша: префикс вида (root, «big»/«old», limit, min_size, cutoff, hidden).
+fn list_key(kind: &str, root: &Path, limit: usize, extra: &str) -> String {
+    format!("{}|{}|{}|{}", kind, root.to_string_lossy(), limit, extra)
+}
+
+/// Одна запись кэша списков: готовый результат + когда посчитан.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListCacheEntry {
+    pub entries: Vec<Entry>,
+    pub cached_at: i64,
+}
+
+/// Прочитать кэш списков из заданного каталога (ради тестов).
+pub fn read_list_cache_from(dir: &Path) -> HashMap<String, ListCacheEntry> {
+    let Ok(text) = fs::read_to_string(dir.join("list-cache.json")) else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Записать кэш списков АТОМАРНО (tmp + rename) в заданный каталог.
+pub fn write_list_cache_in(
+    dir: &Path,
+    cache: &HashMap<String, ListCacheEntry>,
+) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = dir.join("list-cache.json");
+    let tmp = path.with_extension("json.tmp");
+    let text = serde_json::to_string(cache).map_err(|e| e.to_string())?;
+    fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+/// Общая обёртка: годный кэш (< TTL) — без обхода; иначе считаем и пишем.
+/// `compute` получает root и возвращает список; `extra` — часть ключа
+/// (min_size/cutoff), чтобы разные параметры не путали записи.
+fn cached_list<F>(root: &Path, kind: &str, limit: usize, extra: &str, cache_dir: Option<&Path>, compute: F) -> Vec<Entry>
+where
+    F: FnOnce(&Path) -> Vec<Entry>,
+{
+    let key = list_key(kind, root, limit, extra);
+    let dir = match cache_dir {
+        Some(d) => d,
+        None => return compute(root),
+    };
+    let mut cache = read_list_cache_from(dir);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    if let Some(e) = cache.get(&key) {
+        if now - e.cached_at < LIST_CACHE_TTL_SECS {
+            return e.entries.clone();
+        }
+    }
+    let entries = compute(root);
+    cache.insert(key, ListCacheEntry { entries: entries.clone(), cached_at: now });
+    // Кэш — только ускорение: ошибка записи не ломает результат.
+    let _ = write_list_cache_in(dir, &cache);
+    entries
+}
+
+/// `largest_files` с кэшем на диске (TTL 10 мин).
+pub fn largest_files_cached(
+    root: &Path,
+    limit: usize,
+    include_hidden: bool,
+    cache_dir: Option<&Path>,
+) -> Vec<Entry> {
+    let extra = if include_hidden { "hidden" } else { "nothidden" };
+    cached_list(root, "big", limit, extra, cache_dir, |r| largest_files(r, limit, include_hidden))
+}
+
+/// `oldest_large_files` с кэшем на диске (TTL 10 мин).
+pub fn oldest_large_files_cached(
+    root: &Path,
+    limit: usize,
+    min_size: u64,
+    cutoff: i64,
+    include_hidden: bool,
+    cache_dir: Option<&Path>,
+) -> Vec<Entry> {
+    let extra = format!("{}|{}|{}", min_size, cutoff, include_hidden);
+    cached_list(root, "old", limit, &extra, cache_dir, |r| {
+        oldest_large_files(r, limit, min_size, cutoff, include_hidden)
+    })
+}
+
 /// Группа дубликатов.
 #[derive(Debug, Clone, Serialize)]
 pub struct DuplicateGroup {
@@ -426,4 +519,100 @@ pub fn now_unix() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+
+#[cfg(test)]
+mod list_cache_tests {
+    use super::*;
+    use std::fs;
+
+    struct Sandbox(PathBuf);
+    impl Sandbox {
+        fn new() -> Self {
+            let d = std::env::temp_dir().join(format!(
+                "kd-listcache-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+            ));
+            fs::create_dir_all(&d).unwrap();
+            Self(d)
+        }
+    }
+    impl Drop for Sandbox {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fixture(root: &Path) {
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("a.txt"), vec![0u8; 100]).unwrap();
+        fs::write(root.join("sub/b.bin"), vec![0u8; 500]).unwrap();
+    }
+
+    #[test]
+    fn list_cache_roundtrip_and_ttl() {
+        let sb = Sandbox::new();
+        let root = sb.0.join("data");
+        fixture(&root);
+        let cache = sb.0.clone();
+
+        let first = largest_files_cached(&root, 10, false, Some(&cache));
+        assert_eq!(first.len(), 2);
+        // Второй вызов — из кэша: те же записи.
+        let second = largest_files_cached(&root, 10, false, Some(&cache));
+        assert_eq!(first, second);
+        // Ключ с другими параметрами — отдельная запись.
+        let hidden = largest_files_cached(&root, 10, true, Some(&cache));
+        assert_eq!(hidden.len(), 2);
+
+        let entries = read_list_cache_from(&cache);
+        assert_eq!(entries.len(), 2);
+
+        // Просроченная запись пересчитывается.
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+        let mut stale = entries.clone();
+        for e in stale.values_mut() {
+            e.cached_at = now - LIST_CACHE_TTL_SECS - 1;
+        }
+        write_list_cache_in(&cache, &stale).unwrap();
+        let after = largest_files_cached(&root, 10, false, Some(&cache));
+        assert_eq!(after.len(), 2);
+        let reread = read_list_cache_from(&cache);
+        assert!(reread.values().any(|e| now - e.cached_at < LIST_CACHE_TTL_SECS));
+    }
+
+    #[test]
+    fn oldest_cache_uses_extra_in_key() {
+        let sb = Sandbox::new();
+        let root = sb.0.join("data");
+        fixture(&root);
+        let cache = sb.0.clone();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+        let old_files = oldest_large_files_cached(&root, 10, 0, now + 60, false, Some(&cache));
+        assert!(!old_files.is_empty());
+        // Другой cutoff — другой ключ, кэш не путает записи.
+        let _ = oldest_large_files_cached(&root, 10, 0, now - 3_600, false, Some(&cache));
+        assert_eq!(read_list_cache_from(&cache).len(), 2);
+    }
+
+    #[test]
+    fn broken_cache_file_is_empty_cache() {
+        let sb = Sandbox::new();
+        fs::write(sb.0.join("list-cache.json"), "not json at all").unwrap();
+        let root = sb.0.join("data");
+        fixture(&root);
+        let out = largest_files_cached(&root, 10, false, Some(&sb.0));
+        assert_eq!(out.len(), 2);
+    }
+
+    #[test]
+    fn no_cache_dir_computes_directly() {
+        let sb = Sandbox::new();
+        let root = sb.0.join("data");
+        fixture(&root);
+        let out = largest_files_cached(&root, 10, false, None);
+        assert_eq!(out.len(), 2);
+    }
 }

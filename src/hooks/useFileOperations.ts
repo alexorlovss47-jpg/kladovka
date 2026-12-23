@@ -4,6 +4,8 @@ import { useCallback, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { playSound, type SoundSettings } from "../sounds";
 import { baseName } from "../format";
+import { errText } from "../errors";
+import type { Dict } from "../i18n";
 import type { ConflictPolicy, ConflictPrompt, Entry, NewItemDialog } from "../types";
 
 type Deps = {
@@ -14,12 +16,14 @@ type Deps = {
   entries: Entry[];
   refresh: () => void;
   setError: (msg: string | null) => void;
+  /** Словарь — для перевода кодированных ошибок бэкенда. */
+  t: Dict;
   /** Сбросить буфер обмена после перемещения. */
   clearClipboard: () => void;
 };
 
 export function useFileOperations(deps: Deps) {
-  const { sounds, currentPath, entries, refresh, setError, clearClipboard } = deps;
+  const { sounds, currentPath, entries, refresh, setError, clearClipboard, t } = deps;
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [dialog, setDialog] = useState<NewItemDialog | null>(null);
@@ -28,7 +32,7 @@ export function useFileOperations(deps: Deps) {
   const fail = useCallback(
     (e: unknown) => {
       playSound("error", sounds);
-      setError(String(e));
+      setError(errText(e, t));
     },
     [sounds, setError],
   );

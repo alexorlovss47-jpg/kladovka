@@ -18,9 +18,55 @@ pub use apps::{list_apps, AppEntry};
 
 pub use ops::{Job, OpInfo, OpStatus, OpsState, Signal, MAX_CONCURRENT};
 
+// ---------- структурированные ошибки ----------
+
+/// Коды ошибок, понятные фронту. Message-строки остаются в Rust для логов,
+/// но пользовательский текст строится на фронте по коду (i18n), а не
+/// подстановкой русской строки из бэкенда.
+#[derive(Debug, Clone, Serialize)]
+pub struct KladovkaError {
+    /// Стабильный машинный код: "path-unsafe", "path-outside-library", ...
+    pub code: String,
+    /// Человекочитаемая деталь для логов/разработки (может быть на русском).
+    pub detail: String,
+}
+
+impl KladovkaError {
+    pub fn new(code: &str, detail: impl Into<String>) -> Self {
+        Self { code: code.to_string(), detail: detail.into() }
+    }
+}
+
+impl std::fmt::Display for KladovkaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.detail)
+    }
+}
+
+/// Части, из которых фронт собирает сообщение: код + опциональный путь.
+#[derive(Debug, Clone, Serialize)]
+pub struct ErrCtx {
+    pub code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+impl From<&KladovkaError> for String {
+    fn from(e: &KladovkaError) -> String {
+        e.to_string()
+    }
+}
+
+/// Кодированная ошибка для команд с `Result<_, String>`: JSON-объект с кодом.
+/// Фронт (`errText` в `src/errors.ts`) распознаёт по первому `{` и переводит
+/// по коду; не-JSON строки (io::Error и прочее) показываются как есть.
+pub fn kd_err(code: &str, detail: impl Into<String>) -> String {
+    serde_json::to_string(&KladovkaError::new(code, detail)).unwrap_or_else(|_| code.to_string())
+}
+
 // ---------- модели ----------
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub name: String,
     pub path: String,
@@ -227,9 +273,9 @@ async fn latest_release() -> Result<UpdateInfo, String> {
             let text = r.into_string().map_err(|e| format!("не прочитал ответ: {e}"))?;
             serde_json::from_str(&text).map_err(|e| format!("не разобрал ответ: {e}"))?
         }
-        Err(ureq::Error::Status(404, _)) => return Err("релизов пока нет".into()),
-        Err(ureq::Error::Status(code, _)) => return Err(format!("GitHub ответил {code}")),
-        Err(e) => return Err(format!("сеть недоступна: {e}")),
+        Err(ureq::Error::Status(404, _)) => return Err(kd_err("no-releases", "релизов пока нет")),
+        Err(ureq::Error::Status(code, _)) => return Err(kd_err("github-status", format!("GitHub ответил {code}"))),
+        Err(e) => return Err(kd_err("network", format!("сеть недоступна: {e}"))),
     };
 
     let tag = body.get("tag_name").and_then(|v| v.as_str()).unwrap_or_default();
@@ -687,7 +733,7 @@ fn start_transfer(
     policy: ConflictPolicy,
 ) -> Result<u64, String> {
     if sources.is_empty() {
-        return Err("не выбрано ни одного файла".into());
+        return Err(kd_err("no-sources", "не выбрано ни одного файла"));
     }
     let id = ops::enqueue(ops, kind, sources, dest_dir, policy);
     pump(app, ops);
@@ -1185,15 +1231,15 @@ async fn remove_app_group(
             return Err(reason);
         }
         if !apps::privileged_path_safe(p) {
-            return Err(format!("путь не прошёл проверку безопасности: {}", p.display()));
+            return Err(kd_err("path-unsafe", p.display().to_string()));
         }
     }
     for p in &leftover_paths {
         if !apps::leftover_path_allowed(p, bundle_id.as_deref()) {
-            return Err(format!("путь вне ~/Library: {}", p.display()));
+            return Err(kd_err("path-outside-library", p.display().to_string()));
         }
         if !apps::privileged_path_safe(p) {
-            return Err(format!("путь не прошёл проверку безопасности: {}", p.display()));
+            return Err(kd_err("path-unsafe", p.display().to_string()));
         }
     }
 
@@ -1454,7 +1500,7 @@ fn parse_privileged_output(stdout: &str, stderr: &str, success: bool) -> Removal
 async fn privileged_trash(paths: &[PathBuf]) -> Result<RemovalOutcome, String> {
     for p in paths {
         if !apps::privileged_path_safe(p) {
-            return Err(format!("путь не прошёл проверку безопасности: {}", p.display()));
+            return Err(kd_err("path-unsafe", p.display().to_string()));
         }
     }
     let script = apps::privileged_trash_script(paths);
@@ -1725,8 +1771,14 @@ async fn advanced_search(root: String, filter: search::SearchFilter) -> Result<s
 #[tauri::command]
 async fn largest_files(root: String, limit: Option<usize>, include_hidden: Option<bool>) -> Result<Vec<Entry>, String> {
     let root_path = expand(&root);
+    let cache = apps::cache_dir();
     tokio::task::spawn_blocking(move || {
-        search::largest_files(&root_path, limit.unwrap_or(50).clamp(1, 1000), include_hidden.unwrap_or(false))
+        search::largest_files_cached(
+            &root_path,
+            limit.unwrap_or(50).clamp(1, 1000),
+            include_hidden.unwrap_or(false),
+            cache.as_deref(),
+        )
     })
     .await
     .map_err(|e| e.to_string())
@@ -1745,13 +1797,15 @@ async fn oldest_files(
 ) -> Result<Vec<Entry>, String> {
     let root_path = expand(&root);
     let cutoff = search::now_unix() - (stale_days.unwrap_or(365).clamp(1, 3650) as i64).saturating_mul(86_400);
+    let cache = apps::cache_dir();
     tokio::task::spawn_blocking(move || {
-        search::oldest_large_files(
+        search::oldest_large_files_cached(
             &root_path,
             limit.unwrap_or(20).clamp(1, 200),
             min_size.unwrap_or(10 * 1024 * 1024),
             cutoff,
             include_hidden.unwrap_or(false),
+            cache.as_deref(),
         )
     })
     .await
