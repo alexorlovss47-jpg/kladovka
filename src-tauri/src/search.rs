@@ -530,10 +530,23 @@ mod list_cache_tests {
     struct Sandbox(PathBuf);
     impl Sandbox {
         fn new() -> Self {
+            // Имя должно быть уникальным ВНУТРИ процесса: тесты идут
+            // параллельно, а SystemTime на macOS даёт двум потокам одинаковые
+            // наносекунды. Совпадение означало, что Drop одного теста удаляет
+            // каталог другого — отсюда плавающие пустые результаты в тестах
+            // кэша (ловилось примерно в 1 прогоне из 20). Счётчик даёт
+            // строгую уникальность внутри процесса, pid — между процессами.
+            static COUNTER: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+            let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let d = std::env::temp_dir().join(format!(
-                "kd-listcache-{}-{}",
+                "kd-listcache-{}-{}-{}",
                 std::process::id(),
-                std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+                n,
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
             ));
             fs::create_dir_all(&d).unwrap();
             Self(d)
@@ -549,6 +562,23 @@ mod list_cache_tests {
         fs::create_dir_all(root.join("sub")).unwrap();
         fs::write(root.join("a.txt"), vec![0u8; 100]).unwrap();
         fs::write(root.join("sub/b.bin"), vec![0u8; 500]).unwrap();
+    }
+
+    #[test]
+    fn песочницы_разных_тестов_не_совпадают_по_имени() {
+        // Регресс: имя песочницы строится из pid + времени. На macOS два
+        // параллельных потока получают одинаковые наносекунды, имена
+        // совпадали, и Drop одного теста удалял каталог другого — отсюда
+        // плавающие пустые результаты примерно в 1 прогоне из 20.
+        let mut names = std::collections::HashSet::new();
+        for _ in 0..50 {
+            let sb = Sandbox::new();
+            assert!(
+                names.insert(sb.0.clone()),
+                "песочницы совпали: {:?}",
+                sb.0
+            );
+        }
     }
 
     #[test]

@@ -566,6 +566,152 @@ pub enum Risk {
     Keep,
 }
 
+/// Кому принадлежит хвост: своей программе, её хелперу, другому
+/// установленному приложению — или неизвестно.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Ownership {
+    /// Хвост самой удаляемой программы.
+    Own,
+    /// Хвост вспомогательного модуля самой программы (`...Helper`).
+    Helper,
+    /// Хвост ДРУГОГО установленного приложения (сборка, канал, профиль).
+    OtherApp,
+    /// Владелец не установлен и не доказан — действуем осторожно.
+    Unknown,
+}
+
+/// Можно ли убрать хвост с текущими правами.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Removability {
+    /// Удаляется обычным перемещением в Корзину.
+    Normal,
+    /// Нужен пароль администратора.
+    NeedsPrivilege,
+    /// Защищено системой — удалить нельзя.
+    Protected,
+}
+
+/// Можно ли убрать хвост с текущими правами.
+///
+/// Три исхода:
+/// - `Protected` — путь под защитой macOS (контейнеры, системные каталоги
+///   внутри Application Support): удалить нельзя ни отсюда, ни под root;
+/// - `NeedsPrivilege` — каталог есть, но у текущего пользователя нет прав
+///   на запись (нужен пароль администратора);
+/// - `Normal` — убирается обычным перемещением в Корзину.
+pub fn classify_removability(path: &Path) -> Removability {
+    if is_protected_leftover_path(path) {
+        return Removability::Protected;
+    }
+    // Права на каталог: без бита записи владельца удалить содержимое
+    // нельзя — нужен root. Проверяем сам каталог и его родителя:
+    // перемещение в Корзину требует права на родителя.
+    let meta = fs::symlink_metadata(path).ok();
+    let writable = |p: &Path| -> bool {
+        match fs::metadata(p) {
+            Ok(m) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    m.permissions().mode() & 0o200 != 0
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = &m;
+                    true
+                }
+            }
+            Err(_) => false,
+        }
+    };
+    if let Some(m) = meta {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if m.permissions().mode() & 0o200 == 0 {
+                return Removability::NeedsPrivilege;
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = m;
+        }
+    }
+    if let Some(parent) = path.parent()
+        && !writable(parent)
+    {
+        return Removability::NeedsPrivilege;
+    }
+    Removability::Normal
+}
+
+/// Кому принадлежит хвост по имени каталога.
+///
+/// `installed_bundle_ids` — список УСТАНОВЛЕННЫХ программ; `installed_complete`
+/// означает, что список прочитан полностью. Если список неполон, чужим
+/// приложением хвост не считаем (fail-closed): «неизвестно» честнее, чем
+/// ложное «это чужое».
+pub fn classify_ownership(
+    name: &str,
+    bundle_id: &str,
+    installed_bundle_ids: &[String],
+    installed_complete: bool,
+) -> Ownership {
+    let bid = bundle_id.trim().to_lowercase();
+    if bid.is_empty() {
+        return Ownership::Unknown;
+    }
+    let n = name.to_lowercase();
+    let base = n.strip_suffix(".plist").unwrap_or(&n).to_string();
+
+    // Групповой контейнер `<TeamID>.<bid>` — общий, владелец не доказан.
+    if base != bid && base.ends_with(&format!(".{bid}")) {
+        return Ownership::Unknown;
+    }
+
+    // Хелпер самой программы: `com.fooHelper` (конвенция Apple/Google —
+    // ровно CamelCase «Helper», без точки-разделителя и не в нижнем
+    // регистре). Проверяем ИСХОДНОЕ имя: регистр здесь значим.
+    let orig_base = name.strip_suffix(".plist").unwrap_or(name);
+    if orig_base.ends_with("Helper")
+        && orig_base[..orig_base.len() - "Helper".len()].to_lowercase() == bid
+    {
+        let helper_bid = format!("{bid}Helper");
+        let is_other_app = installed_bundle_ids
+            .iter()
+            .any(|id| id.to_lowercase() == helper_bid.to_lowercase());
+        if !is_other_app && installed_complete {
+            return Ownership::Helper;
+        }
+        return Ownership::Unknown;
+    }
+
+    // Подцель `com.foo.bar`: либо отдельное установленное приложение
+    // (тогда это чужое), либо наш собственный хвост.
+    if base != bid
+        && let Some(rest) = base.strip_prefix(&format!("{bid}."))
+    {
+        let full_sub = format!("{bid}.{rest}");
+        let is_other_app = installed_bundle_ids
+            .iter()
+            .any(|id| id.to_lowercase() == full_sub.to_lowercase());
+        if is_other_app {
+            return Ownership::OtherApp;
+        }
+        if !installed_complete {
+            return Ownership::Unknown;
+        }
+        return Ownership::Own;
+    }
+
+    if base == bid {
+        return Ownership::Own;
+    }
+    Ownership::Unknown
+}
+
 /// Порог, после которого «support» считаем опасным для удаления.
 const SUPPORT_KEEP_BYTES: u64 = 50 * 1024 * 1024;
 
@@ -710,6 +856,10 @@ pub struct LeftoverEntry {
     pub risk: Risk,
     /// Вернётся ли хвост сам при следующем запуске программы.
     pub will_return: bool,
+    /// Кому принадлежит хвост: own / helper / other_app / unknown.
+    pub ownership: Ownership,
+    /// Можно ли убрать: normal / needs_privilege / protected.
+    pub removability: Removability,
 }
 
 /// Каталоги хвостов, привязанные к bundle_id.
@@ -968,6 +1118,20 @@ pub fn find_leftovers_named_full(
                 }
             };
             let kind = kind_from_root(root);
+            let removability = classify_removability(&path);
+            // Владелец: по имени каталога. Для группового контейнера имя
+            // с TeamID-префиксом, поэтому сверяем и «хвост» (без префикса).
+            let ownership_name = if root == "Library/Group Containers" {
+                name.rsplit('.').next().unwrap_or(&name).to_string()
+            } else {
+                name.clone()
+            };
+            let ownership = classify_ownership(
+                &ownership_name,
+                &bid,
+                installed_bundle_ids,
+                installed_complete,
+            );
             out.push(LeftoverEntry {
                 path: path.to_string_lossy().to_string(),
                 source: name,
@@ -979,6 +1143,8 @@ pub fn find_leftovers_named_full(
                 modified: modified_time(&path, is_dir),
                 risk: classify_leftover(kind, is_dir, bytes),
                 will_return: will_return(kind),
+                ownership,
+                removability,
             });
         }
     }
@@ -1306,9 +1472,16 @@ mod tests {
     impl Sandbox {
         fn new(tag: &str) -> Self {
             let mut p = std::env::temp_dir();
+            // Счётчик обязателен: тесты идут параллельно, а SystemTime на
+            // macOS даёт двум потокам одинаковые наносекунды. Совпадение
+            // имён означало, что Drop одного теста удаляет каталог другого.
+            static COUNTER: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+            let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let uniq = format!(
-                "kladovka-apps-{tag}-{}-{:?}",
+                "kladovka-apps-{tag}-{}-{}-{:?}",
                 std::process::id(),
+                n,
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
@@ -1901,6 +2074,97 @@ mod tests {
         assert_eq!(
             kind_from_root("Library/HTTPStorages"),
             LeftoverKind::Http
+        );
+    }
+
+    // --- 0.3.2: модель владения и удаляемости ---
+
+    #[test]
+    fn removability_контейнеры_защищены_системой() {
+        assert_eq!(
+            classify_removability(Path::new("/Users/x/Library/Containers/com.foo.app")),
+            Removability::Protected
+        );
+        assert_eq!(
+            classify_removability(Path::new("/Users/x/Library/Group Containers/ABC.com.foo.app")),
+            Removability::Protected
+        );
+        assert_eq!(
+            classify_removability(Path::new("/Users/x/Library/Application Support/com.apple.HIToolbox")),
+            Removability::Protected
+        );
+    }
+
+    #[test]
+    fn removability_обычный_хвост_удаляется_без_пароля() {
+        let sb = Sandbox::new("removability-normal");
+        let dir = sb.path().join("Caches").join("com.foo.app");
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(classify_removability(&dir), Removability::Normal);
+    }
+
+    #[test]
+    fn removability_недоступный_каталог_требует_пароля() {
+        use std::os::unix::fs::PermissionsExt;
+        let sb = Sandbox::new("removability-priv");
+        let dir = sb.path().join("Caches").join("com.foo.app");
+        fs::create_dir_all(&dir).unwrap();
+        // Снимаем бит записи у владельца: удалить сможет только root.
+        fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        assert_eq!(classify_removability(&dir), Removability::NeedsPrivilege);
+    }
+
+    #[test]
+    fn ownership_различает_свой_хвост_хелпера_и_чужое_приложение() {
+        let installed = vec!["com.google.chrome.for.testing".to_string()];
+        assert_eq!(
+            classify_ownership("com.google.chrome", "com.google.chrome", &installed, true),
+            Ownership::Own
+        );
+        assert_eq!(
+            classify_ownership("com.google.ChromeHelper", "com.google.chrome", &installed, true),
+            Ownership::Helper
+        );
+        assert_eq!(
+            classify_ownership(
+                "com.google.chrome.for.testing",
+                "com.google.chrome",
+                &installed,
+                true
+            ),
+            Ownership::OtherApp
+        );
+        assert_eq!(
+            classify_ownership("com.unknown.thing", "com.google.chrome", &installed, true),
+            Ownership::Unknown
+        );
+    }
+
+    #[test]
+    fn ownership_при_неполном_списке_установленных_не_тянет_чужое_приложение() {
+        // Список неполон (каталог приложений не прочитался) — fail-closed:
+        // неизвестное считаем «не нашим», а не «чужим приложением».
+        assert_eq!(
+            classify_ownership(
+                "com.google.chrome.for.testing",
+                "com.google.chrome",
+                &[],
+                false
+            ),
+            Ownership::Unknown
+        );
+    }
+
+    #[test]
+    fn ownership_групповой_контейнер_неизвестен() {
+        assert_eq!(
+            classify_ownership(
+                "XS85JU6YZ3.com.example.app",
+                "com.example.app",
+                &[],
+                true
+            ),
+            Ownership::Unknown
         );
     }
 

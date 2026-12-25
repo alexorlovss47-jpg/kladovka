@@ -241,7 +241,17 @@ export type LeftoverEntry = {
   risk: LeftoverRisk;
   /** Вернётся ли хвост сам при следующем запуске программы. */
   will_return: boolean;
+  /** Кому принадлежит хвост (mirrors Ownership из apps.rs). */
+  ownership: LeftoverOwnership;
+  /** Можно ли убрать хвост с текущими правами (mirrors Removability). */
+  removability: LeftoverRemovability;
 };
+
+/** Владелец хвоста — зеркалит Ownership из apps.rs. */
+export type LeftoverOwnership = "own" | "helper" | "other_app" | "unknown";
+
+/** Удаляемость хвоста — зеркалит Removability из apps.rs. */
+export type LeftoverRemovability = "normal" | "needs_privilege" | "protected";
 
 /** Тип хвоста — зеркалит LeftoverKind из apps.rs. */
 export type LeftoverKind =

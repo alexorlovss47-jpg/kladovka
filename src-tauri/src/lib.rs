@@ -2165,10 +2165,17 @@ mod tests {
     impl Sandbox {
         fn new(tag: &str) -> Self {
             let mut p = std::env::temp_dir();
+            // Счётчик обязателен: тесты идут параллельно, а SystemTime на
+            // macOS даёт двум потокам одинаковые наносекунды. Совпадение
+            // имён означало, что Drop одного теста удаляет каталог другого.
+            static COUNTER: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+            let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let uniq = format!(
-                "kladovka-test-{}-{}-{:?}",
+                "kladovka-test-{}-{}-{}-{:?}",
                 tag,
                 std::process::id(),
+                n,
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
             );
             p.push(uniq);

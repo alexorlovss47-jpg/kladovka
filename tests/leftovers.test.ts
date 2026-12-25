@@ -8,8 +8,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { dict } from "../src/i18n.ts";
 import {
+  canRemove,
   kindIcon,
   kindLabelKey,
+  ownershipLabelKey,
+  removabilityLabelKey,
   riskHintKey,
   riskIcon,
   riskLabelKey,
@@ -17,7 +20,12 @@ import {
   sortLeftovers,
   touchedText,
 } from "../src/leftovers.ts";
-import type { LeftoverKind, LeftoverRisk } from "../src/types.ts";
+import type {
+  LeftoverKind,
+  LeftoverOwnership,
+  LeftoverRemovability,
+  LeftoverRisk,
+} from "../src/types.ts";
 
 const t = dict.ru;
 
@@ -58,6 +66,29 @@ test("иконки типов и вердиктов существуют в на
   assert.equal(riskIcon("caution"), "warning");
 });
 
+test("у каждого владельца хвоста есть подпись в обоих языках", () => {
+  const owners: LeftoverOwnership[] = ["own", "helper", "other_app", "unknown"];
+  for (const o of owners) {
+    const key = ownershipLabelKey(o) as keyof typeof dict.ru;
+    assert.ok(dict.ru[key], `ru: нет ключа ${key}`);
+    assert.ok(dict.en[key], `en: нет ключа ${key}`);
+  }
+});
+
+test("у каждой удаляемости есть подпись в обоих языках", () => {
+  const rems: LeftoverRemovability[] = ["normal", "needs_privilege", "protected"];
+  for (const r of rems) {
+    const key = removabilityLabelKey(r) as keyof typeof dict.ru;
+    assert.ok(dict.ru[key], `ru: нет ключа ${key}`);
+    assert.ok(dict.en[key], `en: нет ключа ${key}`);
+  }
+});
+
+test("удалять можно только обычные хвосты", () => {
+  assert.equal(canRemove("normal"), true);
+  assert.equal(canRemove("needs_privilege"), false);
+  assert.equal(canRemove("protected"), false);
+});
 test("дата: сегодня", () => {
   const now = 1_800_000_000;
   assert.equal(touchedText(t, now - 60, now), t.leftoverTouchedToday);

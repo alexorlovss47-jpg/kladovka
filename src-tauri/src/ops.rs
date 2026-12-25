@@ -675,7 +675,12 @@ mod tests {
     fn count_files_counts_leaf_entries() {
         use std::fs;
         let mut dir = std::env::temp_dir();
-        dir.push(format!("kladovka-countfiles-{}-{}", std::process::id(),
+        // Счётчик обязателен: тесты идут параллельно, а SystemTime на
+        // macOS даёт двум потокам одинаковые наносекунды — имена совпадали,
+        // и Drop одного теста удалял каталог другого.
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        dir.push(format!("kladovka-countfiles-{}-{}-{}", std::process::id(), n,
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir_all(dir.join("sub")).unwrap();
         fs::write(dir.join("a.txt"), b"1").unwrap();

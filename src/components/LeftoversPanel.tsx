@@ -13,6 +13,8 @@ import { Icon } from "./Icon";
 import {
   kindIcon,
   kindLabelKey,
+  ownershipLabelKey,
+  removabilityLabelKey,
   riskHintKey,
   riskIcon,
   riskLabelKey,
@@ -117,6 +119,10 @@ export function LeftoversPanel({
                   {l.size_unknown ? t.leftoverSizeUnknown : fmt(l.bytes)}
                   {touched ? ` · ${touched}` : ""}
                   {l.will_return ? ` · ${t.leftoverWillReturn}` : ""}
+                  {` · ${t[ownershipLabelKey(l.ownership)]}`}
+                  {l.removability !== "normal"
+                    ? ` · ${t[removabilityLabelKey(l.removability)]}`
+                    : ""}
                 </span>
               </span>
             </Row>

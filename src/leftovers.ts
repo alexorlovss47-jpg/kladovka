@@ -7,7 +7,12 @@
 
 import type { Dict } from "./i18n";
 import type { IconName } from "./components/Icon";
-import type { LeftoverKind, LeftoverRisk } from "./types";
+import type {
+  LeftoverKind,
+  LeftoverOwnership,
+  LeftoverRemovability,
+  LeftoverRisk,
+} from "./types";
 
 /** Ключи словаря с названием типа хвоста. */
 export type KindLabelKey =
@@ -27,6 +32,19 @@ export type KindLabelKey =
 /** Ключи словаря с названием и пояснением вердикта. */
 export type RiskLabelKey = "leftoverRiskSafe" | "leftoverRiskCaution" | "leftoverRiskKeep";
 export type RiskHintKey = "leftoverRiskSafeHint" | "leftoverRiskCautionHint" | "leftoverRiskKeepHint";
+
+/** Ключи словаря с названием владельца хвоста. */
+export type OwnershipLabelKey =
+  | "leftoverOwnOwn"
+  | "leftoverOwnHelper"
+  | "leftoverOwnOtherApp"
+  | "leftoverOwnUnknown";
+
+/** Ключи словаря с названием удаляемости. */
+export type RemovabilityLabelKey =
+  | "leftoverRemovableNormal"
+  | "leftoverRemovablePrivilege"
+  | "leftoverRemovableProtected";
 
 const KIND_KEYS: Record<LeftoverKind, KindLabelKey> = {
   support: "leftoverKindSupport",
@@ -55,6 +73,19 @@ const RISK_HINT_KEYS: Record<LeftoverRisk, RiskHintKey> = {
   keep: "leftoverRiskKeepHint",
 };
 
+const OWNERSHIP_KEYS: Record<LeftoverOwnership, OwnershipLabelKey> = {
+  own: "leftoverOwnOwn",
+  helper: "leftoverOwnHelper",
+  other_app: "leftoverOwnOtherApp",
+  unknown: "leftoverOwnUnknown",
+};
+
+const REMOVABILITY_KEYS: Record<LeftoverRemovability, RemovabilityLabelKey> = {
+  normal: "leftoverRemovableNormal",
+  needs_privilege: "leftoverRemovablePrivilege",
+  protected: "leftoverRemovableProtected",
+};
+
 /** Ключ словаря с названием типа хвоста. */
 export const kindLabelKey = (kind: LeftoverKind): KindLabelKey => KIND_KEYS[kind];
 
@@ -63,6 +94,22 @@ export const riskLabelKey = (risk: LeftoverRisk): RiskLabelKey => RISK_KEYS[risk
 
 /** Ключ словаря с пояснением вердикта. */
 export const riskHintKey = (risk: LeftoverRisk): RiskHintKey => RISK_HINT_KEYS[risk];
+
+/** Ключ словаря с названием владельца хвоста. */
+export const ownershipLabelKey = (o: LeftoverOwnership): OwnershipLabelKey => OWNERSHIP_KEYS[o];
+
+/** Ключ словаря с названием удаляемости. */
+export const removabilityLabelKey = (r: LeftoverRemovability): RemovabilityLabelKey =>
+  REMOVABILITY_KEYS[r];
+
+/**
+ * Можно ли хвост убрать без пароля администратора.
+ *
+ * `protected` — система не даст удалить вовсе; `needs_privilege` — убрать
+ * можно, но спросит пароль. Возвращаем `false` для обоих: кнопка удаления
+ * должна быть заблокирована там, где действие невозможно.
+ */
+export const canRemove = (r: LeftoverRemovability): boolean => r === "normal";
 
 /** Иконка типа хвоста. */
 export const kindIcon = (kind: LeftoverKind): IconName => {
