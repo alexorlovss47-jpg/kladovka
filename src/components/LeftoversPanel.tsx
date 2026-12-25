@@ -89,6 +89,7 @@ export function LeftoversPanel({
   return (
     <div>
       <div className="conflict-body">{t.leftoversBody}</div>
+      {!readOnly && <div className="leftovers-hint">{t.leftoversHint}</div>}
       <div className="leftovers-list">
         {ordered.map((l) => {
           const touched = idleText(t, l.idle_days);
@@ -96,12 +97,20 @@ export function LeftoversPanel({
           // Защищённый системой хвост убрать нельзя — чекбокс неактивен,
           // иначе обещание «удалится» не сдержится.
           const selectable = canSelect(l.removability);
+          const isChecked = checked.has(l.path);
+          const rowClass = [
+            "leftover-row",
+            isChecked ? "leftover-row-checked" : "",
+            selectable ? "" : "leftover-row-locked",
+          ]
+            .filter(Boolean)
+            .join(" ");
           return (
-            <Row key={l.path} className="leftover-row">
+            <Row key={l.path} className={rowClass}>
               {!readOnly && (
                 <input
                   type="checkbox"
-                  checked={checked.has(l.path)}
+                  checked={isChecked}
                   disabled={busy || !selectable}
                   onChange={() => onToggle(l.path)}
                 />

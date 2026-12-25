@@ -28,8 +28,11 @@ const base = {
   is_dir: true,
   kind: "cache",
   modified: Math.floor(Date.now() / 1000),
+  idle_days: 3,
   risk: "safe",
   will_return: true,
+  ownership: "own",
+  removability: "normal",
 };
 
 const props = (leftovers) => ({
@@ -66,6 +69,11 @@ const cases = [
     render([{ ...base, bytes: 0, size_unknown: false }]),
     "0 Б",
   ],
+  ["владелец виден в строке", render([base]), "её хвост"],
+  ["удаляемость видна", render([{ ...base, removability: "needs_privilege" }]), "нужен пароль"],
+  ["защищённый хвост помечен", render([{ ...base, removability: "protected" }]), "защищено системой"],
+  ["подсказка что можно отметить", render([base]), "Отметьте хвосты, которые хотите убрать"],
+  ["подпись кнопки убрать", render([base]), "Убрать только хвосты"],
   ["загрузка (null)", render(null), "Ищу хвосты"],
   ["пустой список", render([]), "Хвостов не нашлось"],
 ];
@@ -94,6 +102,29 @@ console.log(`${orderOk ? "PASS" : "FAIL"} порядок: keep выше caution 
 if (!orderOk) {
   console.log(ordered.slice(0, 1500));
   fail++;
+}
+
+// Защищённый хвост: чекбокс заблокирован, строка приглушена.
+const prot = render([{ ...base, removability: "protected" }]);
+if (!prot.includes("disabled")) {
+  console.log("FAIL защищённый хвост: чекбокс не заблокирован");
+  fail++;
+} else {
+  console.log("PASS защищённый хвост: чекбокс заблокирован");
+}
+
+// Отмеченная строка получает отдельный класс (видна подсветка).
+const marked = renderToStaticMarkup(
+  h(mod.LeftoversPanel, {
+    ...props([base]),
+    checked: new Set([base.path]),
+  }),
+);
+if (!marked.includes("leftover-row-checked")) {
+  console.log("FAIL отмеченная строка: нет класса подсветки");
+  fail++;
+} else {
+  console.log("PASS отмеченная строка: класс подсветки есть");
 }
 
 // Регресс баг-0.2.4: последовательные рендеры null → массив → пустой.

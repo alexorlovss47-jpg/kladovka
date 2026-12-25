@@ -1415,6 +1415,29 @@ body,
   background: var(--bg);
 }
 
+/* Отмеченный хвост — заметная подсветка: иначе непонятно, что выбрано. */
+.leftover-row-checked {
+  background: var(--bg);
+  box-shadow: inset 2px 0 0 var(--accent, #4c8dff);
+}
+
+.leftover-row-checked:hover {
+  background: var(--bg);
+}
+
+/* Защищённый системой хвост: гасим строку, чекбокс и так заблокирован. */
+.leftover-row-locked {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Подсказка над списком: что именно делать с хвостами. */
+.leftovers-hint {
+  margin: 4px 0 8px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+
 .leftover-path {
   flex: 1;
   min-width: 0;
