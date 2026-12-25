@@ -2096,6 +2096,12 @@ static WINDOW_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Прогрев реестра LaunchServices в фоне: `lsregister -dump` занимает
+    // ~3 секунды, и без прогрева первый показ хвостов подвисал бы на это
+    // время. Поток демонный — запуск приложения не ждёт его.
+    std::thread::spawn(|| {
+        let _ = launchservices::registered_bundle_ids();
+    });
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
