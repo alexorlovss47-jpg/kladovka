@@ -55,6 +55,11 @@ pub struct AppSizeEntry {
     /// #[serde(default)] — старый кэш без поля всё ещё читается.
     #[serde(default)]
     pub protected: bool,
+    /// Часть хвостов имеет неизвестный размер (macOS запрещает читать
+    /// содержимое контейнеров). Тогда `leftovers_bytes` — нижняя оценка.
+    /// #[serde(default)] — старый кэш без поля всё ещё читается.
+    #[serde(default)]
+    pub leftovers_bytes_incomplete: bool,
     /// Unix-время записи кэша.
     pub cached_at: i64,
 }
@@ -143,6 +148,9 @@ pub struct AppFootprint {
     pub leftovers_bytes: u64,
     pub leftovers_count: usize,
     pub protected: bool,
+    /// Часть хвостов имеет неизвестный размер — `leftovers_bytes` тогда
+    /// нижняя оценка, а не точное число.
+    pub leftovers_bytes_incomplete: bool,
     pub leftovers: Vec<LeftoverEntry>,
 }
 
@@ -171,6 +179,7 @@ pub fn app_footprint_in(
         leftovers_bytes: found.iter().map(|l| l.bytes).sum(),
         leftovers_count: found.len(),
         protected,
+        leftovers_bytes_incomplete: found.iter().any(|l| l.size_unknown),
         cached_at: now_unix(),
     };
     let mut cache = read_app_sizes_from(cache_dir);
@@ -181,6 +190,7 @@ pub fn app_footprint_in(
         leftovers_bytes: entry.leftovers_bytes,
         leftovers_count: entry.leftovers_count,
         protected,
+        leftovers_bytes_incomplete: entry.leftovers_bytes_incomplete,
         leftovers: found,
     }
 }
@@ -2663,6 +2673,57 @@ mod tests {
     // ---------- 0.2.5: след программы ----------
 
     #[test]
+    fn след_помечает_неполный_размер_если_хвост_не_прочитался() {
+        use std::os::unix::fs::PermissionsExt;
+        // macOS запрещает читать содержимое контейнеров: их размер неизвестен.
+        // Тогда сумма — нижняя оценка, и это надо ПОМЕТИТЬ, а не показать
+        // точный (заниженный) итог.
+        let sb = Sandbox::new("footprint-incomplete");
+        let home = sb.path().join("home");
+        let cache = sb.path().join("cache");
+        fs::create_dir_all(home.join("Library/Caches")).unwrap();
+        // Каталог, содержимое которого прочитать нельзя: снимаем права.
+        let locked = home.join("Library/Caches/com.example.app");
+        fs::create_dir_all(&locked).unwrap();
+        fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let fp = app_footprint_in(
+            &sb.path().join("App.app"),
+            Some("com.example.app"),
+            "",
+            &home,
+            &cache,
+        );
+        assert_eq!(fp.leftovers_count, 1);
+        assert!(
+            fp.leftovers_bytes_incomplete,
+            "размер неизвестен — итог помечен как неполный"
+        );
+    }
+
+    #[test]
+    fn след_размер_полный_когда_все_хвосты_прочитались() {
+        let sb = Sandbox::new("footprint-complete");
+        let home = sb.path().join("home");
+        let cache = sb.path().join("cache");
+        fs::create_dir_all(home.join("Library/Caches/com.example.app")).unwrap();
+        fs::write(
+            home.join("Library/Caches/com.example.app/data.bin"),
+            vec![0u8; 128],
+        )
+        .unwrap();
+        let fp = app_footprint_in(
+            &sb.path().join("App.app"),
+            Some("com.example.app"),
+            "",
+            &home,
+            &cache,
+        );
+        assert_eq!(fp.leftovers_count, 1);
+        assert!(!fp.leftovers_bytes_incomplete, "размер известен — итог полный");
+        assert_eq!(fp.leftovers_bytes, 128);
+    }
+
+    #[test]
     fn кэш_размеров_пишется_и_читается_атомарно() {
         let sb = Sandbox::new("sizes-cache");
         let cache = sb.path().join("cache");
@@ -2675,6 +2736,7 @@ mod tests {
                 leftovers_bytes: 56,
                 leftovers_count: 2,
                 protected: false,
+                leftovers_bytes_incomplete: false,
                 cached_at: 100,
             },
         );

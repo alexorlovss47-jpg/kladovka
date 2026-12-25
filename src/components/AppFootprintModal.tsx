@@ -83,7 +83,11 @@ export function AppFootprintModal({ t, app, onClose, onUninstall, onFootprint }:
                   ? t.footprintNone
                   : t.footprintLeftoversSummary
                       .replace("{count}", String(fp.leftovers_count))
-                      .replace("{size}", fmt(fp.leftovers_bytes))}
+                      .replace(
+                        "{size}",
+                        fmt(fp.leftovers_bytes) +
+                          (fp.leftovers_bytes_incomplete ? " + ?" : ""),
+                      )}
             </span>
           </div>
           {fp && fp.leftovers_count > 0 && (
@@ -92,6 +96,7 @@ export function AppFootprintModal({ t, app, onClose, onUninstall, onFootprint }:
               <span className="footprint-value">
                 {fmt((fp.size_bytes ?? 0) + fp.leftovers_bytes)}
                 {fp.size_bytes === null ? " + ?" : ""}
+                {fp.leftovers_bytes_incomplete ? " + ?" : ""}
               </span>
             </div>
           )}

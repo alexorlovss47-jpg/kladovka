@@ -11,6 +11,7 @@ import type { LeftoverEntry } from "../types";
 import { fmtSizeWith } from "../format";
 import { Icon } from "./Icon";
 import {
+  canSelect,
   kindIcon,
   kindLabelKey,
   ownershipLabelKey,
@@ -90,13 +91,16 @@ export function LeftoversPanel({
         {ordered.map((l) => {
           const touched = touchedText(t, l.modified, now);
           const Row = readOnly ? "div" : "label";
+          // Защищённый системой хвост убрать нельзя — чекбокс неактивен,
+          // иначе обещание «удалится» не сдержится.
+          const selectable = canSelect(l.removability);
           return (
             <Row key={l.path} className="leftover-row">
               {!readOnly && (
                 <input
                   type="checkbox"
                   checked={checked.has(l.path)}
-                  disabled={busy}
+                  disabled={busy || !selectable}
                   onChange={() => onToggle(l.path)}
                 />
               )}

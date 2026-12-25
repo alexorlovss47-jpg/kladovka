@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { dict } from "../src/i18n.ts";
 import {
   canRemove,
+  canSelect,
   kindIcon,
   kindLabelKey,
   ownershipLabelKey,
@@ -17,6 +18,7 @@ import {
   riskIcon,
   riskLabelKey,
   riskOrder,
+  selectablePaths,
   sortLeftovers,
   touchedText,
 } from "../src/leftovers.ts";
@@ -88,6 +90,25 @@ test("удалять можно только обычные хвосты", () =>
   assert.equal(canRemove("normal"), true);
   assert.equal(canRemove("needs_privilege"), false);
   assert.equal(canRemove("protected"), false);
+});
+
+test("защищённый хвост нельзя отметить, а требующий пароль — можно", () => {
+  // `protected` система не даст убрать даже с паролем — отмечать бессмысленно.
+  // `needs_privilege` backend умеет привилегированный fallback, значит
+  // хвост убрать можно, просто спросит пароль.
+  assert.equal(canSelect("normal"), true);
+  assert.equal(canSelect("needs_privilege"), true);
+  assert.equal(canSelect("protected"), false);
+});
+
+test("отметить всё выбирает только те хвосты, которые можно убрать", () => {
+  const items = [
+    { path: "/a", removability: "normal" as LeftoverRemovability },
+    { path: "/b", removability: "protected" as LeftoverRemovability },
+    { path: "/c", removability: "needs_privilege" as LeftoverRemovability },
+    { path: "/d", removability: "protected" as LeftoverRemovability },
+  ];
+  assert.deepEqual(selectablePaths(items), ["/a", "/c"]);
 });
 test("дата: сегодня", () => {
   const now = 1_800_000_000;

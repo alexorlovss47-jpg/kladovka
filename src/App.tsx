@@ -20,6 +20,7 @@ import {
   DEFAULT_QUICK,
 } from "./hooks/useSearch";
 import { setDateLocale } from "./format";
+import { selectablePaths } from "./leftovers";
 import { Sidebar } from "./components/Sidebar";
 import { Panel } from "./components/Panel";
 import { ShortcutsModal } from "./components/ShortcutsModal";
@@ -147,8 +148,12 @@ export default function App() {
   const checkAllLeftovers = useCallback(() => {
     setCheckedLeftovers((prev) => {
       if (!leftovers || leftovers.length === 0) return prev;
-      const allChecked = leftovers.every((l) => prev.has(l.path));
-      return allChecked ? new Set<string>() : new Set(leftovers.map((l) => l.path));
+      // Отмечаем только те хвосты, которые система даст убрать: защищённые
+      // контейнеры macOS удалить нельзя, и их выбор только ронял бы удаление.
+      const selectable = selectablePaths(leftovers);
+      const allChecked =
+        selectable.length > 0 && selectable.every((p) => prev.has(p));
+      return allChecked ? new Set<string>() : new Set(selectable);
     });
   }, [leftovers]);
 

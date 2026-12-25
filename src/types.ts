@@ -198,6 +198,9 @@ export type AppEntry = {
   leftovers_count: number;
   /** Есть ли среди хвостов защищённые macOS контейнеры (убрать нельзя). */
   protected: boolean;
+  /** Часть хвостов имеет неизвестный размер — `leftovers_bytes` тогда
+   *  нижняя оценка, а не точное число. */
+  leftovers_bytes_incomplete?: boolean;
 };
 
 /** След программы (зеркалит AppFootprint из apps.rs). */
@@ -207,6 +210,9 @@ export type AppFootprint = {
   leftovers_bytes: number;
   leftovers_count: number;
   protected: boolean;
+  /** Часть хвостов имеет неизвестный размер — `leftovers_bytes` тогда
+   *  нижняя оценка, а не точное число. */
+  leftovers_bytes_incomplete: boolean;
   leftovers: LeftoverEntry[];
 };
 

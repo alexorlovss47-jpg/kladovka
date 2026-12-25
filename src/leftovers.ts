@@ -111,6 +111,26 @@ export const removabilityLabelKey = (r: LeftoverRemovability): RemovabilityLabel
  */
 export const canRemove = (r: LeftoverRemovability): boolean => r === "normal";
 
+/**
+ * Можно ли хвост ОТМЕТИть для удаления.
+ *
+ * В отличие от `canRemove`, `needs_privilege` разрешён: backend умеет
+ * привилегированный fallback с паролем администратора, и хвост при этом
+ * убирается. Запрещён только `protected` — там система не даст убрать
+ * путь даже с паролем, отметка была бы обещанием, которое не сдержится.
+ */
+export const canSelect = (r: LeftoverRemovability): boolean => r !== "protected";
+
+/**
+ * Пути хвостов, которые можно отметить (всё, кроме защищённых).
+ *
+ * Нужен для «Отметить всё»: иначе кнопка выбирает защищённые хвосты,
+ * и удаление падает на каждом из них.
+ */
+export const selectablePaths = (
+  items: { path: string; removability: LeftoverRemovability }[],
+): string[] => items.filter((l) => canSelect(l.removability)).map((l) => l.path);
+
 /** Иконка типа хвоста. */
 export const kindIcon = (kind: LeftoverKind): IconName => {
   switch (kind) {
