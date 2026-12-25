@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Runtime, State, WebviewUrl, WebviewWindowBuilder};
 
 pub mod apps;
+pub mod launchservices;
 pub mod ops;
 pub mod preview;
 pub mod search;

@@ -803,6 +803,19 @@ pub fn will_return(kind: LeftoverKind) -> bool {
     }
 }
 
+/// Сколько дней прошло с момента изменения (unix-время).
+///
+/// None, если время неизвестно. Будущее время (часы едут) даёт 0, а не
+/// отрицательное число — «трогали сегодня» честнее, чем «трогали через
+/// 3 дня».
+pub fn idle_days(modified: Option<i64>, now: i64) -> Option<u64> {
+    let m = modified?;
+    if now <= m {
+        return Some(0);
+    }
+    Some(((now - m) as u64) / 86_400)
+}
+
 /// Unix-время последнего изменения пути.
 ///
 /// Для каталога берём САМЫЙ СВЕЖИЙ ПОТОМок, а не mtime самого каталога:
@@ -862,6 +875,9 @@ pub struct LeftoverEntry {
     pub kind: LeftoverKind,
     /// Unix-время последнего изменения (для каталога — самый свежий потомок).
     pub modified: Option<i64>,
+    /// Сколько дней хвост не трогали. None — время изменения неизвестно.
+    /// Считается на бэкенде: интерфейсу не нужно знать про unix-время.
+    pub idle_days: Option<u64>,
     /// Вердикт: safe / caution / keep.
     pub risk: Risk,
     /// Вернётся ли хвост сам при следующем запуске программы.
@@ -1142,6 +1158,7 @@ pub fn find_leftovers_named_full(
                 installed_bundle_ids,
                 installed_complete,
             );
+            let modified = modified_time(&path, is_dir);
             out.push(LeftoverEntry {
                 path: path.to_string_lossy().to_string(),
                 source: name,
@@ -1150,7 +1167,8 @@ pub fn find_leftovers_named_full(
                 files,
                 is_dir,
                 kind,
-                modified: modified_time(&path, is_dir),
+                modified,
+                idle_days: idle_days(modified, now_unix()),
                 risk: classify_leftover(kind, is_dir, bytes),
                 will_return: will_return(kind),
                 ownership,
@@ -1177,6 +1195,11 @@ pub fn find_leftovers_named(bundle_id: &str, app_name: &str) -> Vec<LeftoverEntr
 }
 
 /// Хвосты в реальном ~/Library со сверкой по установленным приложениям.
+///
+/// Сверка идёт по объединённому списку: сканирование `/Applications`
+/// ПЛЮС реестр LaunchServices (см. `launchservices`). LaunchServices
+/// знает о программах вне `/Applications` — без него удаление Chrome
+/// цепляло хвосты установленного `Chrome for Testing`.
 pub fn find_leftovers_named_with_installed_apps(
     bundle_id: &str,
     app_name: &str,
@@ -1184,7 +1207,7 @@ pub fn find_leftovers_named_with_installed_apps(
     let Some(home) = dirs::home_dir() else {
         return Vec::new();
     };
-    let (installed, complete) = installed_bundle_ids_with_state();
+    let (installed, complete) = crate::launchservices::installed_bundle_ids_with_state();
     find_leftovers_named_full(&home, bundle_id, app_name, &installed, complete)
 }
 
@@ -2176,6 +2199,27 @@ mod tests {
             ),
             Ownership::Unknown
         );
+    }
+
+    #[test]
+    fn idle_days_считает_целые_дни_простоя() {
+        let now = 1_800_000_000i64;
+        assert_eq!(idle_days(Some(now - 5 * 86_400), now), Some(5));
+        assert_eq!(idle_days(Some(now - 86_399), now), Some(0));
+        assert_eq!(idle_days(Some(now - 30 * 86_400), now), Some(30));
+    }
+
+    #[test]
+    fn idle_days_неизвестное_время_даёт_none() {
+        assert_eq!(idle_days(None, 1_800_000_000), None);
+    }
+
+    #[test]
+    fn idle_days_будущее_время_даёт_ноль_а_не_отрицательное() {
+        // Часы могут ехать вперёд — тогда «трогали сегодня» честнее, чем
+        // «трогали через 3 дня».
+        let now = 1_800_000_000i64;
+        assert_eq!(idle_days(Some(now + 3 * 86_400), now), Some(0));
     }
 
     #[test]

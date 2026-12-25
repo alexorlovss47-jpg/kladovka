@@ -186,6 +186,22 @@ export const touchedText = (t: Dict, modified: number | null, now: number): stri
 };
 
 /**
+ * Подпись «трогали N … назад» по числу дней простоя.
+ *
+ * Дни считает бэкенд (`idle_days`), поэтому интерфейс не вязается в
+ * unix-время. `null` — время изменения неизвестно, подписи нет.
+ */
+export const idleText = (t: Dict, days: number | null): string => {
+  if (days === null) return "";
+  if (days < 1) return t.leftoverTouchedToday;
+  if (days < 30) return t.leftoverTouchedDays.replace("{days}", String(days));
+  const months = Math.floor(days / 30);
+  if (months < 12) return t.leftoverTouchedMonths.replace("{months}", String(months));
+  const years = Math.floor(months / 12);
+  return t.leftoverTouchedYears.replace("{years}", String(years));
+};
+
+/**
  * Порядок строк: сначала «лучше не трогать», потом «с осторожностью»,
  * потом безопасные — так важное всегда сверху.
  */

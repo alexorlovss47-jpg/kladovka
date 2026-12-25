@@ -12,6 +12,7 @@ import { fmtSizeWith } from "../format";
 import { Icon } from "./Icon";
 import {
   canSelect,
+  idleText,
   kindIcon,
   kindLabelKey,
   ownershipLabelKey,
@@ -19,8 +20,8 @@ import {
   riskHintKey,
   riskIcon,
   riskLabelKey,
+  selectablePaths,
   sortLeftovers,
-  touchedText,
 } from "../leftovers";
 
 type Props = {
@@ -56,16 +57,17 @@ export function LeftoversPanel({
   readOnly = false,
 }: Props) {
   const fmt = useMemo(() => fmtSizeWith(t), [t]);
-  // Фиксируем «сейчас» один раз на отрисовку — иначе каждая строка считала
-  // бы своё текущее время и подписи разъезжались бы.
-  const now = useMemo(() => Math.floor(Date.now() / 1000), []);
   // ВАЖНО: все хуки ДО ранних return. Если useMemo стоит после `if
   // (leftovers === null) return ...`, то при переходе null → массив число
   // хуков меняется (2 → 3) и React падает с «Rendered more hooks than during
   // the previous render» — приложение остаётся с пустым чёрным окном.
   // Симптом был: правый клик по программе → диалог → загрузка хвостов → краш.
   const ordered = useMemo(() => sortLeftovers(leftovers ?? []), [leftovers]);
-  const allChecked = (leftovers ?? []).every((l) => checked.has(l.path));
+  // «Отметить всё» оперирует только убираемыми хвостами: защищённые
+  // системой отметить нельзя, иначе подпись кнопки врёт.
+  const selectable = useMemo(() => selectablePaths(leftovers ?? []), [leftovers]);
+  const allChecked =
+    selectable.length > 0 && selectable.every((p) => checked.has(p));
 
   if (leftovers === null) {
     return <div className="conflict-body">{t.leftoversLoading}</div>;
@@ -89,7 +91,7 @@ export function LeftoversPanel({
       <div className="conflict-body">{t.leftoversBody}</div>
       <div className="leftovers-list">
         {ordered.map((l) => {
-          const touched = touchedText(t, l.modified, now);
+          const touched = idleText(t, l.idle_days);
           const Row = readOnly ? "div" : "label";
           // Защищённый системой хвост убрать нельзя — чекбокс неактивен,
           // иначе обещание «удалится» не сдержится.

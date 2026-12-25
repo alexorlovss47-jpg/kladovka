@@ -10,6 +10,7 @@ import { dict } from "../src/i18n.ts";
 import {
   canRemove,
   canSelect,
+  idleText,
   kindIcon,
   kindLabelKey,
   ownershipLabelKey,
@@ -99,6 +100,14 @@ test("защищённый хвост нельзя отметить, а треб
   assert.equal(canSelect("normal"), true);
   assert.equal(canSelect("needs_privilege"), true);
   assert.equal(canSelect("protected"), false);
+});
+
+test("подпись простоя строится по дням, а не по unix-времени", () => {
+  assert.equal(idleText(t, null), "");
+  assert.equal(idleText(t, 0), t.leftoverTouchedToday);
+  assert.equal(idleText(t, 5), t.leftoverTouchedDays.replace("{days}", "5"));
+  assert.equal(idleText(t, 60), t.leftoverTouchedMonths.replace("{months}", "2"));
+  assert.equal(idleText(t, 400), t.leftoverTouchedYears.replace("{years}", "1"));
 });
 
 test("отметить всё выбирает только те хвосты, которые можно убрать", () => {
