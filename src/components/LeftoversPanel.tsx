@@ -90,6 +90,24 @@ export function LeftoversPanel({
     <div>
       <div className="conflict-body">{t.leftoversBody}</div>
       {!readOnly && <div className="leftovers-hint">{t.leftoversHint}</div>}
+      {!readOnly && (
+        <div className="leftovers-head">
+          <label className="leftovers-head-select">
+            <input
+              type="checkbox"
+              checked={allChecked}
+              disabled={busy || selectable.length === 0}
+              onChange={onCheckAll}
+            />
+            {t.leftoversSelectAll}
+          </label>
+          <span className="leftovers-head-count">
+            {t.leftoversSelected
+              .replace("{count}", String(checked.size))
+              .replace("{total}", String(selectable.length))}
+          </span>
+        </div>
+      )}
       <div className="leftovers-list">
         {ordered.map((l) => {
           const touched = idleText(t, l.idle_days);
@@ -147,9 +165,6 @@ export function LeftoversPanel({
       {!readOnly && (
         <div className="leftovers-footer">
           <div className="modal-actions">
-            <button className="act" disabled={busy} onClick={onCheckAll}>
-              {allChecked ? t.uncheckAll : t.checkAll}
-            </button>
             <button
               className="act danger"
               disabled={busy || checked.size === 0}

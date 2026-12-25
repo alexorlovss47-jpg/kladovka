@@ -1438,6 +1438,31 @@ body,
   font-size: 11.5px;
 }
 
+/* Шапка списка: «выделить все» + счётчик выбранных. */
+.leftovers-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11.5px;
+}
+
+.leftovers-head-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.leftovers-head-count {
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
 .leftover-path {
   flex: 1;
   min-width: 0;
