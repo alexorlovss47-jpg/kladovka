@@ -22,6 +22,7 @@ import {
   riskLabelKey,
   selectablePaths,
   sortLeftovers,
+  willReturnLabelKey,
 } from "../leftovers";
 
 type Props = {
@@ -111,6 +112,10 @@ export function LeftoversPanel({
       <div className="leftovers-list">
         {ordered.map((l) => {
           const touched = idleText(t, l.idle_days);
+          // Что будет с хвостом после удаления (0.3.3): три состояния.
+          // Для защищённого системой подписи нет — об этом уже говорит
+          // метка удаляемости ниже.
+          const willReturn = willReturnLabelKey(l.will_return);
           const Row = readOnly ? "div" : "label";
           // Защищённый системой хвост убрать нельзя — чекбокс неактивен,
           // иначе обещание «удалится» не сдержится.
@@ -151,7 +156,7 @@ export function LeftoversPanel({
                   {l.files > 1 ? `${l.files} · ` : ""}
                   {l.size_unknown ? t.leftoverSizeUnknown : fmt(l.bytes)}
                   {touched ? ` · ${touched}` : ""}
-                  {l.will_return ? ` · ${t.leftoverWillReturn}` : ""}
+                  {willReturn ? ` · ${t[willReturn]}` : ""}
                   {` · ${t[ownershipLabelKey(l.ownership)]}`}
                   {l.removability !== "normal"
                     ? ` · ${t[removabilityLabelKey(l.removability)]}`

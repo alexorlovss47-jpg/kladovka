@@ -794,12 +794,40 @@ pub fn classify_leftover(kind: LeftoverKind, is_dir: bool, bytes: u64) -> Risk {
     }
 }
 
-/// Восстановит ли программа этот хвост сама при следующем запуске.
-pub fn will_return(kind: LeftoverKind) -> bool {
+/// Что будет с хвостом, если его убрать (0.3.3).
+///
+/// Раньше это был булев флаг `will_return`, и он врёл в двух случаях:
+/// - «не вернётся» у защищённого системой контейнера — на самом деле его
+///   нельзя убрать ВООБЩЕ, это другое свойство;
+/// - «вернётся» у кэша, который лежит под защитой — тоже неуместно.
+///
+/// Три состояния честнее: `Returns` (программа восстановит сама),
+/// `Stays` (убираем, но обратно не вернётся), `Unremovable` (система не
+/// даст убрать — даже с паролем).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WillReturn {
+    /// Программа восстановит этот хвост сама при следующем запуске.
+    Returns,
+    /// Не вернётся: убрали — значит, убрали навсегда.
+    Stays,
+    /// Защищено системой: убрать нельзя (даже с паролем администратора).
+    Unremovable,
+}
+
+/// Что будет с хвостом, если его убрать.
+///
+/// Тип хвоста отвечает на «вернётся ли», удаляемость — на «можно ли
+/// убрать». Защита важнее типа: если путь под защитой системы, хвост
+/// неубираем, даже если это обычный кэш.
+pub fn will_return(kind: LeftoverKind, removability: Removability) -> WillReturn {
+    if removability == Removability::Protected {
+        return WillReturn::Unremovable;
+    }
     use LeftoverKind::*;
     match kind {
-        Cache | Logs | State | Prefs | Agents | Cookies | Http | Webkit => true,
-        Support | Scripts | Container | Group => false,
+        Cache | Logs | State | Prefs | Agents | Cookies | Http | Webkit => WillReturn::Returns,
+        Support | Scripts | Container | Group => WillReturn::Stays,
     }
 }
 
@@ -880,8 +908,9 @@ pub struct LeftoverEntry {
     pub idle_days: Option<u64>,
     /// Вердикт: safe / caution / keep.
     pub risk: Risk,
-    /// Вернётся ли хвост сам при следующем запуске программы.
-    pub will_return: bool,
+    /// Что будет с хвостом, если его убрать: вернётся / не вернётся /
+    /// убрать нельзя (0.3.3).
+    pub will_return: WillReturn,
     /// Кому принадлежит хвост: own / helper / other_app / unknown.
     pub ownership: Ownership,
     /// Можно ли убрать: normal / needs_privilege / protected.
@@ -1170,7 +1199,7 @@ pub fn find_leftovers_named_full(
                 modified,
                 idle_days: idle_days(modified, now_unix()),
                 risk: classify_leftover(kind, is_dir, bytes),
-                will_return: will_return(kind),
+                will_return: will_return(kind, removability),
                 ownership,
                 removability,
             });
@@ -2286,13 +2315,30 @@ mod tests {
 
     #[test]
     fn will_return_is_deterministic_per_kind() {
-        assert!(will_return(LeftoverKind::Cache));
-        assert!(will_return(LeftoverKind::Prefs));
-        assert!(will_return(LeftoverKind::Agents));
-        assert!(will_return(LeftoverKind::Cookies));
-        assert!(!will_return(LeftoverKind::Support));
-        assert!(!will_return(LeftoverKind::Group));
-        assert!(!will_return(LeftoverKind::Container));
+        assert_eq!(will_return(LeftoverKind::Cache, Removability::Normal), WillReturn::Returns);
+        assert_eq!(will_return(LeftoverKind::Prefs, Removability::Normal), WillReturn::Returns);
+        assert_eq!(will_return(LeftoverKind::Agents, Removability::Normal), WillReturn::Returns);
+        assert_eq!(will_return(LeftoverKind::Cookies, Removability::Normal), WillReturn::Returns);
+        assert_eq!(will_return(LeftoverKind::Support, Removability::Normal), WillReturn::Stays);
+        assert_eq!(will_return(LeftoverKind::Group, Removability::Normal), WillReturn::Stays);
+        assert_eq!(will_return(LeftoverKind::Container, Removability::Protected), WillReturn::Unremovable);
+    }
+
+    /// 0.3.3: три состояния вместо булева флага. Защищённый системой хвост
+    /// не просто «не вернётся» — его нельзя убрать вообще, и путать эти
+    /// вещи нельзя.
+    #[test]
+    fn will_return_различает_три_состояния() {
+        // Вернётся само: кэш и подобное.
+        assert_eq!(will_return(LeftoverKind::Cache, Removability::Normal), WillReturn::Returns);
+        // Не вернётся, но убрать можно: пользовательские данные.
+        assert_eq!(will_return(LeftoverKind::Support, Removability::Normal), WillReturn::Stays);
+        // Защищено системой — не вернётся И не убирается.
+        assert_eq!(will_return(LeftoverKind::Container, Removability::Protected), WillReturn::Unremovable);
+        // Защита важнее типа: даже кэш под защитой не убирается.
+        assert_eq!(will_return(LeftoverKind::Cache, Removability::Protected), WillReturn::Unremovable);
+        // Нужен пароль — убрать можно, но с паролем; тип решает «вернётся ли».
+        assert_eq!(will_return(LeftoverKind::Cache, Removability::NeedsPrivilege), WillReturn::Returns);
     }
 
     #[test]
@@ -2310,7 +2356,7 @@ mod tests {
         let l = &found[0];
         assert_eq!(l.kind, LeftoverKind::Cache);
         assert_eq!(l.risk, Risk::Safe);
-        assert!(l.will_return);
+        assert_eq!(l.will_return, WillReturn::Returns);
         assert!(l.modified.is_some(), "дата изменения должна определяться");
         assert_eq!(l.bytes, 32);
     }
@@ -2328,7 +2374,7 @@ mod tests {
         assert_eq!(found.len(), 1, "групповой контейнер должен найтись");
         assert_eq!(found[0].kind, LeftoverKind::Group);
         assert_eq!(found[0].risk, Risk::Keep);
-        assert!(!found[0].will_return);
+        assert_eq!(found[0].will_return, WillReturn::Unremovable);
     }
 
     #[test]
@@ -2871,16 +2917,27 @@ mod tests {
     fn classify_и_will_return_покрывают_все_виды() {
         use LeftoverKind::*;
         let table = [
-            (Support, Risk::Caution, false), (Scripts, Risk::Caution, false),
-            (Cache, Risk::Safe, true), (Container, Risk::Caution, false),
-            (Group, Risk::Keep, false), (Prefs, Risk::Caution, true),
-            (Logs, Risk::Safe, true), (State, Risk::Safe, true),
-            (Agents, Risk::Caution, true), (Cookies, Risk::Caution, true),
-            (Http, Risk::Caution, true), (Webkit, Risk::Caution, true),
+            (Support, Risk::Caution, WillReturn::Stays),
+            (Scripts, Risk::Caution, WillReturn::Stays),
+            (Cache, Risk::Safe, WillReturn::Returns),
+            (Container, Risk::Caution, WillReturn::Unremovable),
+            (Group, Risk::Keep, WillReturn::Unremovable),
+            (Prefs, Risk::Caution, WillReturn::Returns),
+            (Logs, Risk::Safe, WillReturn::Returns),
+            (State, Risk::Safe, WillReturn::Returns),
+            (Agents, Risk::Caution, WillReturn::Returns),
+            (Cookies, Risk::Caution, WillReturn::Returns),
+            (Http, Risk::Caution, WillReturn::Returns),
+            (Webkit, Risk::Caution, WillReturn::Returns),
         ];
         for (kind, risk, back) in table {
             assert_eq!(classify_leftover(kind, true, 1024), risk, "{kind:?}");
-            assert_eq!(will_return(kind), back, "{kind:?}");
+            // Group и Container защищены системой → не убираются.
+            let removability = match kind {
+                Container | Group => Removability::Protected,
+                _ => Removability::Normal,
+            };
+            assert_eq!(will_return(kind, removability), back, "{kind:?}");
         }
     }
 }

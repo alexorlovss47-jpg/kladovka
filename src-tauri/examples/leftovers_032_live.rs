@@ -35,7 +35,7 @@ fn main() {
             format!("{:?}", l.ownership),
             format!("{:?}", l.removability),
             format!("{:?}", l.risk),
-            l.will_return,
+            format!("{:?}", l.will_return),
         );
     }
 

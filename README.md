@@ -75,11 +75,18 @@ Finder is fine until you copy a hundred files and get a spinner with no percenta
 
 ### Explaining before deleting
 
-- **Every leftover explains itself** — uninstall leftovers carry a verdict (Safe / Caution / Keep) with a plain-language reason, kind, and last-touched date, before you agree to anything
+Every leftover is described along three independent axes, because "is it safe to delete?" is really three different questions:
+
+- **Verdict — what's inside it.** Safe / Caution / Keep, with a plain-language reason, the kind of data, and the last-touched date.
+- **Owner — whose is it.** The app you're removing, one of its own helper processes, *another installed app*, or unproven — in which case Kladovka says "owner unknown" instead of guessing. The installed-app list is cross-checked against LaunchServices, the system's own registry, so a separate build living outside `/Applications` (a test build of your browser, say) is no longer mistaken for the browser's leftovers.
+- **Removability — can it actually go.** Removes right away / needs an administrator password / **protected by the system**. Protected containers cannot even be renamed by root, so their checkbox is disabled and "check all" skips them, rather than the app promising a deletion that can't happen.
+- **And what happens after** — whether the app restores it on the next launch ("comes back"), whether it stays gone ("won't come back"), or whether it can't be removed at all.
+
 - **App footprint card** — `⋯` next to an app: bundle size, leftovers in `~/Library`, total, measured on demand
 - **"What is in here"** — right-click any folder: categories (Docs, Media, Code, Archives, Apps, Other) with shares, the top-5 largest files, and dead files untouched for 90+ days
 - **Honest numbers** — unreadable parts are reported as "partial", never silently shown as zero; results are cached with a Recalculate button
 - **Read-only by design** — these cards explain; they never delete
+- **Honest ownership** — an unproven owner is reported as unknown, not guessed; an incomplete total is marked "+ ?", never silently shown as an exact number
 
 ### Extra tools
 
@@ -174,7 +181,7 @@ Everything below is remappable in Settings (`⌘,` → Keys).
 | Archives | the `zip` crate, Deflated, preserving permissions |
 | Theme and language | system settings with manual override |
 
-**Tests:** 239 Rust + 89 frontend. They cover the cases that used to cause data loss: symlinks, cycles, copying into itself, overwrite-on-create, and concurrent operations, plus `.icns` parsing, the Applications scanner, grouped app removal, privileged-output parsing, protected-container classification, leftover verdicts, footprint math, folder breakdown categories, treemap geometry, and ru/en i18n parity.
+**Tests:** 260 Rust + 103 frontend. They cover the cases that used to cause data loss: symlinks, cycles, copying into itself, overwrite-on-create, and concurrent operations, plus `.icns` parsing, the Applications scanner, grouped app removal, privileged-output parsing, protected-container classification, leftover verdicts, footprint math, folder breakdown categories, treemap geometry, and ru/en i18n parity.
 
 **Rust commands:** `list_dir`, `copy_paths`, `move_paths`, `pause_op`, `resume_op`, `cancel_op`, `remove_op`, `trash_paths`, `rename_path`, `create_dir`, `create_file`, `search_tree`, `advanced_search`, `largest_files`, `oldest_files`, `find_duplicates`, `create_archive`, `extract_archive`, `sniff_archive`, `plan_rename`, `apply_rename`, `compare_dirs`, `folder_size`, `folder_breakdown`, `space_report`, `preview_info`, `read_text_preview`, `disk_info`, `list_apps_command`, `app_footprint`, `uninstall_app`, `uninstall_app_group`, `find_app_leftovers`, `trash_leftovers`, `remove_app_group`, `reveal_path`, `open_path`, `new_window`, `latest_release`.
 

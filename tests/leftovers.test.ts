@@ -22,12 +22,14 @@ import {
   selectablePaths,
   sortLeftovers,
   touchedText,
+  willReturnLabelKey,
 } from "../src/leftovers.ts";
 import type {
   LeftoverKind,
   LeftoverOwnership,
   LeftoverRemovability,
   LeftoverRisk,
+  LeftoverWillReturn,
 } from "../src/types.ts";
 
 const t = dict.ru;
@@ -181,4 +183,31 @@ test("сортировка не мутирует исходный массив",
   const copy = [...items];
   sortLeftovers(items);
   assert.deepEqual(items, copy);
+});
+
+
+// 0.3.3 — «что будет с хвостом»: три состояния вместо булева флага.
+test("will_return: три состояния, у каждого своя подпись", () => {
+  assert.equal(willReturnLabelKey("returns"), "leftoverWillReturn");
+  assert.equal(willReturnLabelKey("stays"), "leftoverWillNotReturn");
+  // Защищённый системой: отдельной подписи нет — про это говорит
+  // метка удаляемости, дважды в одной строке выглядит тавтологией.
+  assert.equal(willReturnLabelKey("unremovable"), null);
+});
+
+test("подписи will_return переведены в оба языка", () => {
+  for (const key of ["leftoverWillReturn", "leftoverWillNotReturn"] as const) {
+    assert.ok(dict.ru[key], "нет ru-строки: " + key);
+    assert.ok(dict.en[key], "нет en-строки: " + key);
+  }
+});
+
+test("все состояния will_return покрыты", () => {
+  const all: LeftoverWillReturn[] = ["returns", "stays", "unremovable"];
+  for (const w of all) {
+    assert.ok(
+      w === "unremovable" || willReturnLabelKey(w) !== null,
+      "у состояния " + w + " нет подписи",
+    );
+  }
 });

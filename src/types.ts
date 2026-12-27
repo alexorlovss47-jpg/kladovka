@@ -247,13 +247,16 @@ export type LeftoverEntry = {
   idle_days: number | null;
   /** Вердикт: можно ли удалять без последствий. */
   risk: LeftoverRisk;
-  /** Вернётся ли хвост сам при следующем запуске программы. */
-  will_return: boolean;
+  /** Что будет с хвостом, если его убрать (mirrors WillReturn из apps.rs). */
+  will_return: LeftoverWillReturn;
   /** Кому принадлежит хвост (mirrors Ownership из apps.rs). */
   ownership: LeftoverOwnership;
   /** Можно ли убрать хвост с текущими правами (mirrors Removability). */
   removability: LeftoverRemovability;
 };
+
+/** Что будет с хвостом — зеркалит WillReturn из apps.rs. */
+export type LeftoverWillReturn = "returns" | "stays" | "unremovable";
 
 /** Владелец хвоста — зеркалит Ownership из apps.rs. */
 export type LeftoverOwnership = "own" | "helper" | "other_app" | "unknown";

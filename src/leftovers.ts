@@ -12,6 +12,7 @@ import type {
   LeftoverOwnership,
   LeftoverRemovability,
   LeftoverRisk,
+  LeftoverWillReturn,
 } from "./types";
 
 /** Ключи словаря с названием типа хвоста. */
@@ -39,6 +40,9 @@ export type OwnershipLabelKey =
   | "leftoverOwnHelper"
   | "leftoverOwnOtherApp"
   | "leftoverOwnUnknown";
+
+/** Ключи словаря с названием того, что будет с хвостом после удаления. */
+export type WillReturnLabelKey = "leftoverWillReturn" | "leftoverWillNotReturn";
 
 /** Ключи словаря с названием удаляемости. */
 export type RemovabilityLabelKey =
@@ -101,6 +105,33 @@ export const ownershipLabelKey = (o: LeftoverOwnership): OwnershipLabelKey => OW
 /** Ключ словаря с названием удаляемости. */
 export const removabilityLabelKey = (r: LeftoverRemovability): RemovabilityLabelKey =>
   REMOVABILITY_KEYS[r];
+
+/**
+ * Подпись того, что будет с хвостом после удаления.
+ *
+ * Три состояния (0.3.3):
+ * - `returns` — программа восстановит хвост сама;
+ * - `stays` — убрали, обратно не вернётся (пользуется, когда хвост
+ *   содержит данные пользователя);
+ * - `unremovable` — система не даст убрать, даже с паролем администратора.
+ *
+ * Подпись возвращается всегда: пустой строки в метаданных быть не должно.
+ */
+export const willReturnLabelKey = (
+  w: LeftoverWillReturn,
+): WillReturnLabelKey | null => {
+  switch (w) {
+    case "returns":
+      return "leftoverWillReturn";
+    case "stays":
+      return "leftoverWillNotReturn";
+    case "unremovable":
+      // Отдельной подписи нет: про «убрать нельзя» уже говорит метка
+      // удаляемости («защищено системой») — дважды в одной строке
+      // выглядит как тавтология.
+      return null;
+  }
+};
 
 /**
  * Можно ли хвост убрать без пароля администратора.

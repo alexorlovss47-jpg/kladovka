@@ -30,7 +30,7 @@ const base = {
   modified: Math.floor(Date.now() / 1000),
   idle_days: 3,
   risk: "safe",
-  will_return: true,
+  will_return: "returns",
   ownership: "own",
   removability: "normal",
 };
@@ -58,6 +58,12 @@ const cases = [
     "трогали",
   ],
   ["вернётся само", render([base]), "Вернётся само"],
+  ["не вернётся само", render([{ ...base, will_return: "stays" }]), "Не вернётся само"],
+  [
+    "защищённый: нет отдельной подписи (иначе тавтология)",
+    render([{ ...base, will_return: "unremovable", removability: "protected" }]),
+    "защищено системой",
+  ],
   ["размер", render([{ ...base, bytes: 2048 }]), "2.0 КБ"],
   [
     "размер неизвестен (не 0 Б)",
@@ -88,6 +94,16 @@ for (const [name, html, needle] of cases) {
     console.log(html.slice(0, 1500));
     fail++;
   }
+}
+
+// Защищённый системой хвост: НЕ должно быть подписи «вернётся/не вернётся» —
+// про «убрать нельзя» уже говорит метка удаляемости.
+const unrem = render([{ ...base, will_return: "unremovable", removability: "protected" }]);
+if (unrem.includes("Вернётся само") || unrem.includes("Не вернётся само")) {
+  console.log("FAIL unremovable: лишняя подпись will_return");
+  fail++;
+} else {
+  console.log("PASS unremovable: подписи will_return нет");
 }
 
 // Порядок: keep выше caution выше safe.
