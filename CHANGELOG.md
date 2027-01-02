@@ -14,14 +14,20 @@ brew tap alexorlovss47-jpg/kladovka
 brew install --cask kladovka
 ```
 
-## [Unreleased]
+## [0.3.3] — 2027-01-02
 
 ### Added
 
 - **Share** — the macOS share sheet (AirDrop, Mail, Messages, …) for the
-  selection, from the context menu and the action bar.
-- **Open With** — opens the selected file via the system dialog, so every
-  installed app that handles the file type is offered, like Finder.
+  selection, from the context menu and the action bar. The sheet opens next
+  to the cursor.
+- **Open With** — opens the selected file via the system dialog listing
+  every installed app that handles the file type, like Finder.
+
+### Fixed
+
+- Share/Open With anchors: the sheet now appears at the click position on
+  Retina displays (was flying to the top-left corner).
 
 ## [0.3.2] — 2026-12-27
 
