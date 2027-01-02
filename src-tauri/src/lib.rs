@@ -1117,11 +1117,15 @@ fn helper_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 /// Системная панель «Поделиться» (NSSharingServicePicker) через Swift-хелпер.
 #[tauri::command]
-async fn share_paths(app: tauri::AppHandle, paths: Vec<String>) -> Result<(), String> {
+async fn share_paths(app: tauri::AppHandle, paths: Vec<String>, x: Option<f64>, y: Option<f64>) -> Result<(), String> {
     if paths.is_empty() { return Err(kd_err("no-sources", "no paths")); }
     let helper = helper_path(&app)?;
     tokio::task::spawn_blocking(move || {
-        std::process::Command::new(&helper).arg("share").args(&paths).spawn().map_err(|e| e.to_string())?;
+        let mut cmd = std::process::Command::new(&helper);
+        cmd.arg("share");
+        if let (Some(x), Some(y)) = (x, y) { cmd.arg(format!("{},{}", x, y)); }
+        cmd.args(&paths);
+        cmd.spawn().map_err(|e| e.to_string())?;
         Ok::<(), String>(())
     }).await.map_err(|e| e.to_string())??;
     Ok(())
@@ -1129,10 +1133,14 @@ async fn share_paths(app: tauri::AppHandle, paths: Vec<String>) -> Result<(), St
 
 /// Диалог «Открыть с помощью»: список приложений, зарегистрированных под тип файла.
 #[tauri::command]
-async fn open_with(app: tauri::AppHandle, path: String) -> Result<(), String> {
+async fn open_with(app: tauri::AppHandle, path: String, x: Option<f64>, y: Option<f64>) -> Result<(), String> {
     let helper = helper_path(&app)?;
     tokio::task::spawn_blocking(move || {
-        std::process::Command::new(&helper).arg("openwith").arg(&path).spawn().map_err(|e| e.to_string())?;
+        let mut cmd = std::process::Command::new(&helper);
+        cmd.arg("openwith");
+        if let (Some(x), Some(y)) = (x, y) { cmd.arg(format!("{},{}", x, y)); }
+        cmd.arg(&path);
+        cmd.spawn().map_err(|e| e.to_string())?;
         Ok::<(), String>(())
     }).await.map_err(|e| e.to_string())??;
     Ok(())

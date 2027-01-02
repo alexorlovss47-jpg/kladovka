@@ -52,6 +52,13 @@ import type {
 } from "./types";
 import "./App.css";
 
+let lastMouse: { x: number; y: number } | null = null;
+window.addEventListener("mousemove", (e) => {
+  const scale = window.devicePixelRatio || 1;
+  lastMouse = { x: e.screenX * scale, y: e.screenY * scale };
+});
+
+
 /** Контекстное меню: где и для чего открыто. */
 type MenuState = { x: number; y: number; panelId: string; target: MenuTarget } | null;
 
@@ -738,7 +745,7 @@ export default function App() {
               }}
               onShare={() => {
                 const paths = [...tab.selection];
-                if (paths.length) void invoke("share_paths", { paths });
+                if (paths.length) void invoke("share_paths", { paths, x: lastMouse?.x, y: lastMouse?.y });
               }}
               onPaste={() => void ops.paste(clipboard)}
             />
@@ -818,10 +825,10 @@ export default function App() {
             onReveal={() => targetPath && void invoke("reveal_path", { path: targetPath })}
             onShare={() => {
               const paths = [...menuSelection];
-              if (paths.length) void invoke("share_paths", { paths });
+              if (paths.length) void invoke("share_paths", { paths, x: lastMouse?.x, y: lastMouse?.y });
             }}
             onOpenWith={() => {
-              if (targetPath) void invoke("open_with", { path: targetPath });
+              if (targetPath) void invoke("open_with", { path: targetPath, x: lastMouse?.x, y: lastMouse?.y });
             }}
             onRename={() => {
               if (!menuSingle) return;
