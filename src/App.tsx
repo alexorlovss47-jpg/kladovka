@@ -54,8 +54,7 @@ import "./App.css";
 
 let lastMouse: { x: number; y: number } | null = null;
 window.addEventListener("mousemove", (e) => {
-  const scale = window.devicePixelRatio || 1;
-  lastMouse = { x: e.screenX * scale, y: e.screenY * scale };
+  lastMouse = { x: e.screenX, y: e.screenY };
 });
 
 

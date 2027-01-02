@@ -22,7 +22,16 @@ final class Delegate: NSObject, NSApplicationDelegate {
         if mode == "share" {
             let items: [NSURL] = paths.map { $0 as NSURL }
             let picker = NSSharingServicePicker(items: items)
-            let pt = anchor ?? { let s = NSScreen.main?.frame ?? NSRect(x:0,y:0,width:800,height:600); return NSPoint(x: s.maxX - 120, y: s.maxY - 60) }()
+            // anchor приходит в экранных координатах «сверху-слева» (CSS px = points);
+            // для Cocoa нужен «снизу-слева»
+            func cocoaPoint(_ top: NSPoint) -> NSPoint {
+                for s in NSScreen.screens where NSRect(x: s.frame.minX, y: NSScreen.screens[0].frame.maxY - s.frame.maxY - s.frame.height + NSScreen.screens[0].frame.maxY, width: s.frame.width, height: s.frame.height).contains(NSPoint(x: top.x, y: top.y)) {
+                    // упрощённо: одиночный дисплей — главный экран
+                }
+                let primary = NSScreen.screens.first?.frame ?? NSRect(x:0,y:0,width:1440,height:900)
+                return NSPoint(x: top.x, y: max(primary.minY + 40, primary.height - top.y))
+            }
+            let pt = anchor.map(cocoaPoint) ?? { let s = NSScreen.main?.frame ?? NSRect(x:0,y:0,width:800,height:600); return NSPoint(x: s.maxX - 120, y: s.maxY - 60) }()
             let win = NSWindow(contentRect: NSRect(x: pt.x, y: pt.y, width: 1, height: 1),
                                styleMask: [], backing: .buffered, defer: false)
             win.orderBack(nil)
@@ -73,8 +82,8 @@ private func presentChooser(file: URL, apps: [URL], anchor: NSPoint?) -> URL? {
     popup.selectItem(at: 0)
     alert.accessoryView = popup
     alert.window.initialFirstResponder = popup
-    if let a = anchor, let screen = NSScreen.main?.frame {
-        alert.window.setFrameTopLeftPoint(NSPoint(x: min(a.x + 20, screen.maxX - 340), y: min(a.y + 20, screen.maxY - 20)))
+    if let a = anchor, let primary = NSScreen.screens.first?.frame {
+        alert.window.setFrameTopLeftPoint(NSPoint(x: min(a.x + 20, primary.maxX - 340), y: max(primary.minY + 20, primary.height - a.y - 200)))
     }
     let resp = alert.runModal()
     guard resp == .alertFirstButtonReturn else { return nil }
