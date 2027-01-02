@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use tauri::Manager;
 use std::fs;
 use std::fs::File;
 use std::io::Write;
@@ -167,14 +168,6 @@ pub(crate) fn is_mac_metadata_name(name: &str) -> bool {
         || name == "Thumbs.db"
 }
 
-
-pub fn share_script(paths: &[PathBuf]) -> String {
-    let items = paths.iter().map(|p| {
-        let s = p.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
-        format!("POSIX file \"{}\"", s)
-    }).collect::<Vec<_>>().join(", ");
-    format!("tell application \"Finder\" to share {{{}}}", items)
-}
 
 pub fn expand(path: &str) -> PathBuf {
     if let Some(rest) = path.strip_prefix("~/") {
@@ -1117,14 +1110,29 @@ async fn reveal_path(path: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Открыть системное меню «Поделиться» для выбранных файлов.
+/// Путь к хелперу, упакованному в бандл приложения.
+fn helper_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path().resolve("resources/kladovka_helper", tauri::path::BaseDirectory::Resource).map_err(|e| e.to_string())
+}
+
+/// Системная панель «Поделиться» (NSSharingServicePicker) через Swift-хелпер.
 #[tauri::command]
-async fn share_paths(paths: Vec<String>) -> Result<(), String> {
+async fn share_paths(app: tauri::AppHandle, paths: Vec<String>) -> Result<(), String> {
     if paths.is_empty() { return Err(kd_err("no-sources", "no paths")); }
-    let expanded: Vec<PathBuf> = paths.iter().map(|p| expand(p)).collect();
-    let script = share_script(&expanded);
+    let helper = helper_path(&app)?;
     tokio::task::spawn_blocking(move || {
-        std::process::Command::new("osascript").arg("-e").arg(script).spawn().map_err(|e| e.to_string())?;
+        std::process::Command::new(&helper).arg("share").args(&paths).spawn().map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    }).await.map_err(|e| e.to_string())??;
+    Ok(())
+}
+
+/// Диалог «Открыть с помощью»: список приложений, зарегистрированных под тип файла.
+#[tauri::command]
+async fn open_with(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let helper = helper_path(&app)?;
+    tokio::task::spawn_blocking(move || {
+        std::process::Command::new(&helper).arg("openwith").arg(&path).spawn().map_err(|e| e.to_string())?;
         Ok::<(), String>(())
     }).await.map_err(|e| e.to_string())??;
     Ok(())
@@ -2155,6 +2163,7 @@ pub fn run() {
             open_path,
             reveal_path,
             share_paths,
+            open_with,
             new_window,
             preview_info,
             read_text_preview,
@@ -2188,6 +2197,14 @@ mod tests {
     use super::*;
     use std::fs;
     use std::path::{Path, PathBuf};
+
+    fn share_script(paths: &[PathBuf]) -> String {
+        let items = paths.iter().map(|p| {
+            let s = p.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+            format!("POSIX file \"{}\"", s)
+        }).collect::<Vec<_>>().join(", ");
+        format!("tell application \"Finder\" to share {{{}}}", items)
+    }
 
     #[test]
     fn share_script_contains_all_paths_and_uses_macos_share_menu() {

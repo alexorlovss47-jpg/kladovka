@@ -821,7 +821,7 @@ export default function App() {
               if (paths.length) void invoke("share_paths", { paths });
             }}
             onOpenWith={() => {
-              if (targetPath) void invoke("open_path", { path: targetPath });
+              if (targetPath) void invoke("open_with", { path: targetPath });
             }}
             onRename={() => {
               if (!menuSingle) return;
