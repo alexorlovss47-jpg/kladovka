@@ -167,6 +167,15 @@ pub(crate) fn is_mac_metadata_name(name: &str) -> bool {
         || name == "Thumbs.db"
 }
 
+
+pub fn share_script(paths: &[PathBuf]) -> String {
+    let items = paths.iter().map(|p| {
+        let s = p.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+        format!("POSIX file \"{}\"", s)
+    }).collect::<Vec<_>>().join(", ");
+    format!("tell application \"Finder\" to share {{{}}}", items)
+}
+
 pub fn expand(path: &str) -> PathBuf {
     if let Some(rest) = path.strip_prefix("~/") {
         if let Some(home) = dirs::home_dir() {
@@ -1105,6 +1114,19 @@ async fn open_path(path: String) -> Result<(), String> {
 async fn reveal_path(path: String) -> Result<(), String> {
     let p = expand(&path);
     tokio::process::Command::new("open").arg("-R").arg(&p).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Открыть системное меню «Поделиться» для выбранных файлов.
+#[tauri::command]
+async fn share_paths(paths: Vec<String>) -> Result<(), String> {
+    if paths.is_empty() { return Err(kd_err("no-sources", "no paths")); }
+    let expanded: Vec<PathBuf> = paths.iter().map(|p| expand(p)).collect();
+    let script = share_script(&expanded);
+    tokio::task::spawn_blocking(move || {
+        std::process::Command::new("osascript").arg("-e").arg(script).spawn().map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    }).await.map_err(|e| e.to_string())??;
     Ok(())
 }
 
@@ -2132,6 +2154,7 @@ pub fn run() {
             search_tree,
             open_path,
             reveal_path,
+            share_paths,
             new_window,
             preview_info,
             read_text_preview,
@@ -2165,6 +2188,23 @@ mod tests {
     use super::*;
     use std::fs;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn share_script_contains_all_paths_and_uses_macos_share_menu() {
+        let paths = vec![PathBuf::from("/tmp/one.pdf"), PathBuf::from("/tmp/two.txt")];
+        let script = share_script(&paths);
+        assert!(script.contains("tell application \"Finder\""));
+        assert!(script.contains("one.pdf"));
+        assert!(script.contains("two.txt"));
+        assert!(script.contains("share"));
+    }
+
+    #[test]
+    fn share_script_escapes_applescript_quotes_and_backslashes() {
+        let paths = vec![PathBuf::from("/tmp/a\\b\"c.pdf")];
+        let script = share_script(&paths);
+        assert!(script.contains("a\\\\b\\\"c.pdf"));
+    }
 
     /// Уникальный временный каталог для одного теста.
     struct Sandbox(PathBuf);

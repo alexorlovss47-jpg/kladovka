@@ -21,6 +21,8 @@ type Props = {
   onClose: () => void;
   onOpen: () => void;
   onReveal: () => void;
+  onShare: () => void;
+  onOpenWith: () => void;
   onRename: () => void;
   onTrash: () => void;
   onCopy: () => void;
@@ -98,7 +100,9 @@ export function ContextMenu(props: Props) {
       {target.kind === "entry" ? (
         <>
           <Item label={t.open} onClick={props.onOpen} ico="open" />
+          <Item label={t.openWith} onClick={props.onOpenWith} ico="open" />
           <Item label={t.revealInFinder} onClick={props.onReveal} ico="reveal" />
+          <Item label={t.share} onClick={props.onShare} ico="share" />
           <Sep />
           <Item
             label={

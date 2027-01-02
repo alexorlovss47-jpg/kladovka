@@ -66,6 +66,7 @@ type Props = {
   onTrash: () => void;
   onRename: () => void;
   onReveal: () => void;
+  onShare: () => void;
   onPaste: () => void;
 };
 
@@ -122,6 +123,7 @@ export function Panel({
   onTrash,
   onRename,
   onReveal,
+  onShare,
   onPaste,
 }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -272,6 +274,7 @@ export function Panel({
         onTrash={onTrash}
         onRename={onRename}
         onReveal={onReveal}
+        onShare={onShare}
         onPaste={onPaste}
       />
     </section>

@@ -14,6 +14,7 @@ type Props = {
   onTrash: () => void;
   onRename: () => void;
   onReveal: () => void;
+  onShare: () => void;
   onPaste: () => void;
 };
 
@@ -28,6 +29,7 @@ export function ActionBar({
   onTrash,
   onRename,
   onReveal,
+  onShare,
   onPaste,
 }: Props) {
   return (
@@ -50,6 +52,9 @@ export function ActionBar({
               </button>
               <button className="act" onClick={onReveal}>
                 {t.revealInFinder}
+              </button>
+              <button className="act" onClick={onShare}>
+                {t.share}
               </button>
             </>
           )}
